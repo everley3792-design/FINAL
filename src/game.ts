@@ -5,13 +5,15 @@
  */
 import { signal } from '@preact/signals';
 import { GameClock, type Weather, type Season } from './core/clock';
-import { SaveStore, newDoc, type SaveDoc, type Settings } from './core/save';
+import { SaveStore, SAVE_VERSION, migrate, newDoc, type SaveDoc, type Settings } from './core/save';
 import { applyLegacy, extractBlobs, hasLegacyData, readLegacyIDB, readLegacyLocalStorage } from './core/legacy';
 import { demoCharacters, type CharacterRecord } from './sim/character';
 import { Actor, clearPath, walkable, type Command } from './world/actor';
 import { SpriteRig, type Rig } from './render/rig';
 import { LegacyCatRig } from './render/catrig';
 import type { Place } from './world/space';
+import { SPOT } from './world/spots';
+import type { HomeState } from './world/houses';
 import { attachInput } from './render/input';
 import { Texture } from 'pixi.js';
 import { budgetFor } from './core/quality';
@@ -23,6 +25,10 @@ export interface ClockView { hm: string; date: string; phase: string; weather: W
 
 const PHASE_ZH: Record<string, string> = { dawn: '清晨', morning: '早上', noon: '中午', afternoon: '下午', dusk: '黃昏', night: '夜晚', midnight: '深夜' };
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+/** what each tutorial step waits for */
+export const GUIDE_EVENTS = ['control', 'pet', 'walk', 'camera', 'inside', 'daily'] as const;
+
+const blobToDataUrl = (b: Blob) => new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(b); });
 
 export class Game {
   store = new SaveStore();
@@ -47,6 +53,10 @@ export class Game {
   away = signal<string | null>(null);
   /** world built and every character spawned */
   ready = false;
+  /** onboarding (new players) or normal play */
+  phase = signal<'loading' | 'onboard' | 'play'>('loading');
+  /** in-world tutorial: current step, or null when finished / never started */
+  guide = signal<{ step: number; done: boolean } | null>(null);
   /** what the camera shows: place on screen + camera mode */
   view = signal<{ place: Place; mode: CamMode }>({ place: 'out', mode: 'follow' });
 
@@ -62,11 +72,15 @@ export class Game {
         await this.store.backup(doc, 'legacy-import').catch(() => {});
         this.migrated.value = `已從舊版匯入 ${Object.keys(ls).length} 組設定、${Object.values(idb).reduce((a, r) => a + r.length, 0)} 筆資料（原資料保留未動）`;
       }
-      // P4 replaces this with the onboarding flow (choose demo / create / import).
-      if (!doc.characters.length) doc.characters = demoCharacters();
+      // a brand-new player goes through onboarding; imported v3 players don't
+      doc.onboarded = doc.characters.length > 0;
+      // test / demo shortcut: ?quick skips onboarding with the three demo cats
+      if (!doc.onboarded && new URLSearchParams(location.search).has('quick')) { doc.characters = demoCharacters(); doc.onboarded = true; }
       await this.store.write(doc);
     }
-    if (!doc.characters.length) doc.characters = demoCharacters();
+    // saves written before onboarding existed belong to existing players: never re-run it
+    doc.onboarded ??= true;
+    if (doc.onboarded && !doc.characters.length) doc.characters = demoCharacters();
     this.doc = doc;
     this.clock.s = doc.clock;
     this.settings.value = { ...doc.settings };
@@ -74,7 +88,7 @@ export class Game {
     this.applyTheme();
 
     const budget = budgetFor(doc.settings);
-    await this.stage.init(worldHost, budget);
+    await this.stage.init(worldHost, budget, doc.home);
     this.stage.setReducedMotion(this.reducedMotion());
     for (const rec of doc.characters) if (rec.onIsland) await this.spawn(rec);
     doc.life ??= newLifeDoc(this.clock.now());
@@ -91,12 +105,15 @@ export class Game {
     this.roster.value = [...doc.characters];
     this.stage.onView = (place, mode) => {
       this.view.value = { place, mode };
+      if (place === 'home') this.guideEvent('inside');
       if (this.doc.settings.camMode !== mode) { this.doc.settings.camMode = mode; this.save(); }
     };
     this.setControlled(doc.controlled, false);
     this.stage.setCamMode(doc.settings.camMode ?? 'follow');
     this.bindInput();
     this.ready = true;
+    this.guide.value = doc.guide ?? null;
+    this.phase.value = doc.onboarded ? 'play' : 'onboard';
     let persistTick = 0;
 
     // UI clock refresh: once per real second is enough (text changes once per game minute).
@@ -136,7 +153,9 @@ export class Game {
     }
     // the original v3 cat art, sliced into animatable layers
     rig ??= await LegacyCatRig.create(rec.look as unknown as Record<string, unknown>, this.stage.texPx * (290 / 260) * 1.25);
-    this.stage.addActor(new Actor(rec, rig));
+    const a = new Actor(rec, rig);
+    this.stage.addActor(a);
+    return a;
   }
 
   actor(id: string | null) {
@@ -181,10 +200,12 @@ export class Game {
         const p = a ? st.toScreen(a.x, a.y - 40 * (a.rec.scale || 1)) : { x, y };
         this.menu.value = { id, x: p.x, y: p.y };
         this.haptic(8);
+        this.guideEvent('control');
       },
       onPet: (id, dy) => {
         this.menu.value = null;
         this.actor(id)?.petStroke(dy);
+        this.guideEvent('pet');
         if (Math.random() < 0.15) this.haptic(4);
       },
       onPetEnd: () => {},
@@ -202,6 +223,7 @@ export class Game {
         }
         if (!walkable(p.x, p.y, place)) { a.command({ k: 'hop' }); return; }
         a.command({ k: 'walk', x: p.x, y: p.y });
+        this.guideEvent('walk');
         if (!clearPath(a.x, a.y, p.x, p.y, place)) a.say('嗯……那邊好像過不去？', 2);
       },
       pan: (dx, dy) => { this.menu.value = null; st.pan(dx, dy); },
@@ -215,12 +237,138 @@ export class Game {
     this.store.schedule(this.doc);
   }
 
+  // ---------------------------------------------------------- onboarding / roster
+
+  /** Add new companions to the island: they step out of the house door and say hello. */
+  async welcome(recs: CharacterRecord[]) {
+    const door = SPOT.get('door')!.use[0];
+    const added: Actor[] = [];
+    for (const rec of recs) {
+      rec.place = 'out';
+      rec.pos = { x: door.x, y: door.y };
+      this.doc.characters.push(rec);
+      const a = await this.spawn(rec);
+      this.sim.bind(a);
+      added.push(a);
+    }
+    this.roster.value = [...this.doc.characters];
+    added.forEach((a, i) => setTimeout(() => this.debut(a, i), 500 + i * 1300));
+    this.save();
+    return added;
+  }
+
+  /** First appearance: walk out a little and greet the player in their own way. */
+  private debut(a: Actor, i: number) {
+    const c = this.sim.life(a.rec.id);
+    const q = c?.pers.quirks;
+    const door = SPOT.get('door')!.use[0];
+    const x = door.x + (i % 2 ? 1 : -1) * (60 + i * 50), y = door.y + 130 + (i % 3) * 40;
+    const greet: Command = q?.greet === 'hop' ? { k: 'hop' } : q?.greet === 'nod' ? { k: 'act', body: 'idle', face: 'happy', dur: 1.4 } : { k: 'wave' };
+    a.plan([{ k: 'walk', x: walkable(x, y, 'out') ? x : door.x, y: walkable(x, y, 'out') ? y : door.y + 60 }, greet]);
+    setTimeout(() => {
+      a.say(a.line('hello'), 4);
+      if (c && c.pers.dims.outgoing < 0.35) a.emote('😳');
+    }, 1200);
+  }
+
+  /** Finish the new-player flow. */
+  async completeOnboarding(o: { demos: boolean; custom: CharacterRecord[]; home: HomeState }) {
+    this.doc.home = { ...o.home };
+    if (o.home.kind !== this.stage.home.kind || o.home.x !== this.stage.home.x || o.home.y !== this.stage.home.y) await this.stage.setHome(o.home);
+    const recs = [...o.custom, ...(o.demos ? demoCharacters() : [])];
+    if (!recs.length) recs.push(...demoCharacters());
+    this.doc.onboarded = true;
+    this.doc.guide = { step: 0, done: false };
+    this.guide.value = this.doc.guide;
+    this.phase.value = 'play';
+    const added = await this.welcome(recs);
+    this.setControlled(added[0]?.rec.id ?? null, false);
+    this.stage.setCamMode('follow', added[0]?.rec.id);
+    this.save();
+  }
+
+  /** Move or swap the house after onboarding. */
+  async moveHome(home: HomeState) {
+    await this.stage.setHome(home);
+    this.doc.home = { ...home };
+    // anyone standing where the house now is steps aside
+    for (const a of this.stage.actors) if (a.place === 'out' && !walkable(a.x, a.y, 'out')) { const d = SPOT.get('door')!.use[0]; a.x = d.x; a.y = d.y; }
+    this.save();
+  }
+
+  // ---------------------------------------------------------- tutorial
+
+  /** Tutorial events: each step waits for one thing; anything else is ignored. */
+  guideEvent(kind: 'control' | 'pet' | 'walk' | 'camera' | 'inside' | 'daily') {
+    const g = this.doc.guide;
+    if (!g || g.done || GUIDE_EVENTS[g.step] !== kind) return;
+    this.guideNext();
+  }
+  guideNext() {
+    const g = this.doc.guide;
+    if (!g) return;
+    g.step++;
+    if (g.step >= GUIDE_EVENTS.length) g.done = true;
+    this.guide.value = { ...g };
+    this.save();
+  }
+  guideSkip() {
+    this.doc.guide = { step: GUIDE_EVENTS.length, done: true };
+    this.guide.value = this.doc.guide;
+    this.save();
+  }
+  guideReplay() {
+    this.doc.guide = { step: 0, done: false };
+    this.guide.value = this.doc.guide;
+    this.save();
+  }
+
+  // ---------------------------------------------------------- backup
+
+  /** Full backup as a JSON file (save document + imported art). */
+  async exportBackup(): Promise<Blob> {
+    this.stage.actors.forEach((a) => a.persist());
+    const assets: Record<string, string> = {};
+    for (const c of this.doc.characters) {
+      if (!c.art) continue;
+      const b = await this.store.getAsset(c.art.asset).catch(() => undefined);
+      if (b) assets[c.art.asset] = await blobToDataUrl(b);
+    }
+    return new Blob([JSON.stringify({ format: 'ocs4-backup', exportedAt: Date.now(), doc: this.doc, assets })], { type: 'application/json' });
+  }
+
+  /**
+   * Restore from a backup file. Validated first; the current save is backed
+   * up before anything is written; on any failure nothing changes.
+   */
+  async importBackup(text: string): Promise<string | null> {
+    let data: any;
+    try { data = JSON.parse(text); } catch { return '檔案不是有效的 JSON。'; }
+    const raw = data?.format === 'ocs4-backup' ? data.doc : data;
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.characters)) return '這不是 OC Shimeji 的備份檔（找不到角色資料）。';
+    if ((raw.version ?? 0) > SAVE_VERSION) return '這個備份來自較新的版本，請先更新遊戲。';
+    const doc = migrate(raw);
+    if (!doc.characters.every((c: any) => c && typeof c.id === 'string' && typeof c.name === 'string')) return '備份裡的角色資料不完整，已取消匯入。';
+    doc.onboarded = true;
+    try {
+      await this.store.backup(this.doc, 'before-import');
+      for (const [id, url] of Object.entries((data?.assets ?? {}) as Record<string, string>)) {
+        if (typeof url === 'string' && url.startsWith('data:')) await this.store.putAsset(id, await (await fetch(url)).blob());
+      }
+      await this.store.write(doc);
+    } catch {
+      return '寫入時發生錯誤，原本的存檔沒有被改動。';
+    }
+    return null;
+  }
+
   // ---------------------------------------------------------- camera / places
 
   setCamMode(mode: CamMode) {
     const id = this.controlled.value ?? this.stage.cam.followId;
     this.stage.setCamMode(mode, mode === 'follow' ? id : undefined);
     this.haptic(6);
+    this.guideEvent('camera');
   }
 
   /** Look inside the house; with `walk`, the controlled character goes in too. */

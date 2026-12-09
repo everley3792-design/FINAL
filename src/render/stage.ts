@@ -21,10 +21,12 @@ import type { GameClock, Weather } from '../core/clock';
 import type { RenderBudget } from '../core/quality';
 import { gradeAt, lerpColor, type Grade } from './palette';
 import { cloudTex, dotTex, glowTex, rampTex, streakTex } from './textures';
-import { buildInterior, buildOutdoor, type Interior, type Outdoor, type SceneItem } from './scene';
+import { buildHouse, buildInterior, buildOutdoor, DEFAULT_HOME, houseGeometry, houseScale, type HouseView, type Interior, type Outdoor, type SceneItem } from './scene';
+import { HOUSE, type HomeState } from '../world/houses';
+import { SPOT, SPOTS } from '../world/spots';
 import { hash01 } from '../core/clock';
 import { Actor } from '../world/actor';
-import { OBSTACLES, persp, X, Y, type Place } from '../world/space';
+import { OBSTACLES, persp, walkable, X, Y, type Obstacle, type Place } from '../world/space';
 
 interface Particle { s: Sprite; vx: number; vy: number }
 export type CamMode = 'follow' | 'free' | 'overview' | 'auto';
@@ -53,6 +55,11 @@ export class Stage {
   private planes!: Record<Place, Plane>;
   outdoor!: Outdoor;
   private interior!: Interior;
+  /** the placed house (outdoors) */
+  home: HomeState = { ...DEFAULT_HOME };
+  private house?: HouseView;
+  private houseObs?: Obstacle;
+  private px = 1;
   /** someone is home (house windows glow at night) */
   homeCount = 0;
   private ambient!: Sprite;
@@ -82,18 +89,20 @@ export class Stage {
 
   constructor(private clock: GameClock) {}
 
-  async init(host: HTMLElement, budget: RenderBudget) {
+  async init(host: HTMLElement, budget: RenderBudget, home?: HomeState) {
     this.budget = budget;
     await this.app.init({
       resizeTo: host,
       antialias: true,
-      backgroundAlpha: 0,
+      background: 0x9fd6d6,
+      backgroundAlpha: 1,
       resolution: Math.min(2, (window.devicePixelRatio || 1) * budget.resolution),
       autoDensity: true,
       powerPreference: 'low-power',
     });
     host.appendChild(this.app.canvas);
     await this.build();
+    await this.setHome(home ?? DEFAULT_HOME);
     this.applyBudget(budget);
     this.app.ticker.add((tk) => this.frame(tk.deltaMS / 1000));
     window.addEventListener('resize', () => this.layout());
@@ -156,6 +165,7 @@ export class Stage {
     const zq = this.budget.resolution >= 1 ? 2.2 : this.budget.resolution >= 0.85 ? 1.6 : 1.1;
     const px = this.s0 * zq * Math.min(2, window.devicePixelRatio || 1);
     this.texPx = px;
+    this.px = px;
     OBSTACLES.length = 0;
     const [out, home] = await Promise.all([buildOutdoor(px), buildInterior(px)]);
     this.outdoor = out;
@@ -229,7 +239,20 @@ export class Stage {
     const c = CLAMP[place];
     const hw = W / 2 / s, hh = H / 2 / s;
     const fit = (v: number, lo: number, hi: number) => (hi - lo < 0 ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
-    return { x: fit(x, c.l + hw, c.r - hw), y: fit(y, c.t + hh, c.b - hh), z };
+    // a panel covering the bottom of the screen lets the camera run further down
+    return { x: fit(x, c.l + hw, c.r - hw), y: fit(y, c.t + hh, c.b + this.inset / s - hh), z };
+  }
+
+  /** Screen pixels covered by a bottom panel (onboarding cards). */
+  inset = 0;
+
+  /** Free camera on (x, y) at zoom z, centred in the part of the screen above `inset`. */
+  frameAt(x: number, y: number, z: number, inset = this.inset) {
+    this.inset = inset;
+    const c = this.cam, s = this.s0 * z;
+    c.mode = 'free';
+    c.tx = x; c.ty = y + inset / 2 / s; c.tz = z;
+    this.onView?.(this.viewPlace, 'free');
   }
 
   applyCamera() {
@@ -386,10 +409,86 @@ export class Stage {
     return best;
   }
 
-  /** Did a tap land on the cottage (outdoors)? */
+  // ------------------------------------------------------------ house
+
+  /** Place (or replace) the house; rebuilds the interior when the kind changes. */
+  async setHome(home: HomeState) {
+    const kindChanged = !this.house || home.kind !== this.home.kind;
+    const view = await buildHouse(home, this.px);
+    const world = this.planes.out.world;
+    if (this.house) { this.planes.out.items = this.planes.out.items.filter((i) => i !== this.house!.item); this.house.item.destroy({ children: true }); }
+    this.house = view;
+    world.addChild(view.item);
+    this.planes.out.items.push(view.item);
+    this.home = { ...home };
+    this.commitHouseGeometry();
+    if (kindChanged && this.interior) await this.rebuildInterior();
+  }
+
+  private commitHouseGeometry() {
+    const g = houseGeometry(this.home);
+    if (this.houseObs) { const i = OBSTACLES.indexOf(this.houseObs); if (i >= 0) OBSTACLES.splice(i, 1); }
+    this.houseObs = { ...g.foot, place: 'out' };
+    OBSTACLES.push(this.houseObs);
+    const door = SPOT.get('door')!.use[0];
+    door.x = g.door.x; door.y = g.door.y;
+    // the v3 stepping-stone path leads to the original cottage door only
+    this.outdoor.path.visible = Math.hypot(this.home.x - DEFAULT_HOME.x, this.home.y - DEFAULT_HOME.y) < 140;
+  }
+
+  private async rebuildInterior() {
+    const plane = this.planes.home;
+    for (let i = OBSTACLES.length - 1; i >= 0; i--) if (OBSTACLES[i].place === 'home') OBSTACLES.splice(i, 1);
+    const next = await buildInterior(this.px, HOUSE.get(this.home.kind)?.theme);
+    const old = this.interior;
+    plane.root.addChildAt(next.bg, plane.root.getChildIndex(old.bg));
+    old.bg.destroy({ children: true });
+    for (const it of plane.items) it.destroy({ children: true });
+    plane.items = next.items;
+    for (const it of next.items) plane.world.addChild(it);
+    this.interior = next;
+  }
+
+  /** Live preview while dragging the house around (no rebuild; just moves/scales). */
+  previewHouse(x: number, y: number, valid: boolean) {
+    const h = this.house;
+    if (!h) return;
+    h.item.position.set(x, y);
+    h.item.zIndex = y;
+    h.item.scale.set(houseScale(y) / houseScale(this.home.y));
+    h.item.alpha = valid ? 0.95 : 0.55;
+    h.item.children[0].tint = valid ? 0xffffff : 0xff9a8a;
+  }
+
+  /** Can a house of this kind stand here? (on grass, clear of props and spots, door reachable) */
+  canPlace(home: HomeState): boolean {
+    const own = this.houseObs, idx = own ? OBSTACLES.indexOf(own) : -1;
+    if (idx >= 0) OBSTACLES.splice(idx, 1);
+    try {
+      const g = houseGeometry(home), f = g.foot;
+      for (let i = 0; i <= 12; i++) {
+        const a = (i / 12) * Math.PI * 2, r = i === 12 ? 0 : 1;
+        if (!walkable(f.x + Math.cos(a) * f.rx * 1.1 * r, f.y + Math.sin(a) * f.ry * 1.6 * r, 'out')) return false;
+      }
+      if (!walkable(g.door.x, g.door.y, 'out', 10)) return false;
+      for (const sp of SPOTS) {
+        if (sp.place !== 'out' || sp.id === 'door') continue;
+        for (const u of sp.use) {
+          const dx = (u.x - f.x) / (f.rx + 70), dy = (u.y - f.y) / (f.ry + 160);
+          if (dx * dx + dy * dy < 1) return false;
+        }
+      }
+      return true;
+    } finally {
+      if (idx >= 0) OBSTACLES.splice(idx, 0, own!);
+    }
+  }
+
+  /** Did a tap land on the house (outdoors)? */
   hitHouse(sx: number, sy: number): boolean {
     if (this.viewPlace !== 'out') return false;
-    const p = this.toWorld(sx, sy), r = this.outdoor.houseRect;
+    if (!this.house) return false;
+    const p = this.toWorld(sx, sy), r = this.house.rect;
     return p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h;
   }
 
@@ -463,7 +562,8 @@ export class Stage {
     // camera easing
     this.updateTarget(dt);
     const c = this.cam;
-    if (c.mode !== 'free') {
+    {
+      // free mode keeps tx = x while the user drags, so this only eases a frameAt()
       const k = 1 - Math.exp(-dt * (c.mode === 'auto' ? 2.2 : 5));
       c.x += (c.tx - c.x) * k;
       c.y += (c.ty - c.y) * k;
@@ -472,7 +572,7 @@ export class Stage {
     this.applyCamera();
 
     // lights
-    for (const w of this.outdoor.windows) w.alpha = dusk * (this.homeCount > 0 ? 1 : 0.3);
+    if (this.house) for (const w of this.house.windows) w.alpha = dusk * (this.homeCount > 0 ? 1 : 0.3);
     this.interior.lampGlow.alpha = 0.15 + dusk * 0.6;
     this.interior.windowGlow.alpha = (1 - dusk) * 0.22;
     this.interior.nightGlass.alpha = Math.min(1, dusk * 1.3);

@@ -11,12 +11,13 @@
  */
 import { Container, FillGradient, Graphics, Sprite } from 'pixi.js';
 import {
-  BENCH_SVG, COTTAGE_SVG, FC, FIRE_SVG, FLOWER_SVG, HILLS_SVG, LAND_COAST, LAND_GRASS, LAND_SAND, LILY_SVG, PICNIC, PLANT,
+  BENCH_SVG, FC, FIRE_SVG, FLOWER_SVG, HILLS_SVG, LAND_COAST, LAND_GRASS, LAND_SAND, LILY_SVG, PICNIC, PLANT,
   ROCK_SVG, SCENE_BUSH, SCENE_TREE, SIGN_SVG, STONE_PATH, TUFT_SVG, WELL,
 } from './legacy/oc-art.js';
 import { rasterSvg, resolveColor, viewBoxOf, type Raster } from './svgtex';
 import { glowTex } from './textures';
 import { LAND, OBSTACLES, persp, walkable, X, Y, GRASS_POLY, type Place } from '../world/space';
+import { HOUSE, HOUSE_ANCHOR, HOUSE_K, HOUSES, themed, type HomeState, type RoomTheme } from '../world/houses';
 
 export type Anim = (t: number, night: number) => void;
 export interface SceneItem extends Container { anim?: Anim }
@@ -89,9 +90,8 @@ export interface Outdoor {
   /** animated ground bits (swaying tufts, sea glints), drawn above the baked ground */
   live: Container;
   items: SceneItem[];
-  house: SceneItem;
-  houseRect: { x: number; y: number; w: number; h: number };
-  windows: Sprite[];
+  /** the stepping-stone path (shown while the house sits at its original spot) */
+  path: Graphics;
 }
 
 export async function buildOutdoor(px: number): Promise<Outdoor> {
@@ -150,7 +150,7 @@ export async function buildOutdoor(px: number): Promise<Outdoor> {
     stones.ellipse(x, y, 13 * s, 5.5 * s).fill(col('color-mix(in oklab,#E4D7BC 70%,var(--isle-tint))'));
     stones.ellipse(x - 3 * s, y - 1.5 * s, 7 * s, 2.5 * s).fill({ color: 0xffffff, alpha: 0.28 });
   });
-  ground.addChild(stones);
+  live.addChild(stones);
   const nearPath = (x: number, y: number) => STONE_PATH.some(([a, b]) => Math.hypot((X(a) - x) * 1.6 / 1000, (Y(b) - y) / FRAME_Hf) < 0.035);
 
   // grass tufts (every third one sways) and flower clusters
@@ -286,31 +286,7 @@ export async function buildOutdoor(px: number): Promise<Outdoor> {
     fireGlow.alpha = (0.25 + night * 0.55) * (0.85 + f * 0.15);
   };
 
-  // the cottage: an enterable house on the island
-  const hp = { x: X(0.17), y: Y(0.598) };
-  const k = 5.4 * persp(hp.y);
-  const [cvx, cvy, cvw] = viewBoxOf(COTTAGE_SVG);
-  const house = await svgObject(COTTAGE_SVG, hp.x, hp.y, cvw * k, px, {});
-  // re-anchor on the cottage's own ground shadow (57,162) rather than the viewBox bottom
-  house.children[0].x += (cvx + cvw / 2 - 57) * k;
-  house.children[0].y += (cvy + 94 - 162) * k;
-  items.push(house);
-  OBSTACLES.push({ x: hp.x + 20, y: hp.y - 40, rx: 150, ry: 42, place: 'out' });
-  const windows: Sprite[] = [];
-  for (const [wx, wy] of [[71.5 + 7, 127 + 9]]) {
-    const w = new Sprite(glowTex());
-    w.anchor.set(0.5);
-    w.tint = 0xffd27a;
-    w.blendMode = 'add';
-    w.scale.set(1.6);
-    w.position.set((wx - 57) * k, (wy - 162) * k);
-    w.alpha = 0;
-    house.addChild(w);
-    windows.push(w);
-  }
-  const houseRect = { x: hp.x - 52 * k, y: hp.y - 90 * k, w: 104 * k, h: 92 * k };
-
-  return { far, ground, live, items, house, houseRect, windows };
+  return { far, ground, live, items, path: stones };
 }
 
 const FRAME_Hf = 2180;
@@ -334,6 +310,57 @@ function pip(x: number, y: number, poly: [number, number][]) {
   }
   return inside;
 }
+
+
+// ---------------------------------------------------------------- houses
+
+export interface HouseView {
+  item: SceneItem;
+  rect: { x: number; y: number; w: number; h: number };
+  windows: Sprite[];
+}
+
+/** Scale of a house placed at world y. */
+export const houseScale = (y: number) => HOUSE_K * persp(y);
+
+/** Build a house sprite at (x, y) = the middle of its ground shadow. */
+export async function buildHouse(home: HomeState, px: number): Promise<HouseView> {
+  const def = HOUSE.get(home.kind) ?? HOUSES[0];
+  const k = houseScale(home.y);
+  const [vx, vy, vw, vh] = viewBoxOf(def.svg);
+  const item = await svgObject(def.svg, home.x, home.y, vw * k, px, {});
+  item.children[0].x += (vx + vw / 2 - HOUSE_ANCHOR[0]) * k;
+  item.children[0].y += (vy + vh - HOUSE_ANCHOR[1]) * k;
+  const windows: Sprite[] = [];
+  for (const [wx, wy] of def.windows) {
+    const w = new Sprite(glowTex());
+    w.anchor.set(0.5);
+    w.tint = 0xffd27a;
+    w.blendMode = 'add';
+    w.scale.set(1.5);
+    w.position.set((wx - HOUSE_ANCHOR[0]) * k, (wy - HOUSE_ANCHOR[1]) * k);
+    w.alpha = 0;
+    item.addChild(w);
+    windows.push(w);
+  }
+  const [x0, y0, x1, y1] = def.rect;
+  const rect = { x: home.x + (x0 - HOUSE_ANCHOR[0]) * k, y: home.y + (y0 - HOUSE_ANCHOR[1]) * k, w: (x1 - x0) * k, h: (y1 - y0) * k };
+  return { item, rect, windows };
+}
+
+/** World-space footprint obstacle and outside door spot of a placed house. */
+export function houseGeometry(home: HomeState) {
+  const def = HOUSE.get(home.kind) ?? HOUSES[0];
+  const k = houseScale(home.y);
+  const [fx, fy, frx, fry] = def.foot;
+  return {
+    foot: { x: home.x + (fx - HOUSE_ANCHOR[0]) * k, y: home.y + (fy - HOUSE_ANCHOR[1]) * k, rx: frx * k, ry: fry * k },
+    door: { x: home.x + (def.door[0] - HOUSE_ANCHOR[0]) * k, y: home.y + (def.door[1] - HOUSE_ANCHOR[1]) * k + 26 },
+  };
+}
+
+/** The original cottage spot on the v3 island. */
+export const DEFAULT_HOME: HomeState = { kind: 'cottage', x: X(0.17) + 0, y: Y(0.598) };
 
 // ---------------------------------------------------------------- interior
 
@@ -456,10 +483,11 @@ const LAMP = `<svg viewBox="0 0 80 230">
 
 export interface Interior { bg: Container; items: SceneItem[]; lampGlow: Sprite; windowGlow: Sprite; nightGlass: Graphics }
 
-export async function buildInterior(px: number): Promise<Interior> {
+export async function buildInterior(px: number, theme?: RoomTheme): Promise<Interior> {
   const bg = new Container();
   const items: SceneItem[] = [];
-  const bgR = await rasterSvg(ROOM_BG, Math.min(3, px));
+  const room = (svg: string) => (theme ? themed(svg, theme) : svg);
+  const bgR = await rasterSvg(room(ROOM_BG), Math.min(3, px));
   if (bgR) {
     const s = new Sprite(bgR.tex);
     s.scale.set(1 / bgR.scale);
@@ -467,7 +495,7 @@ export async function buildInterior(px: number): Promise<Interior> {
     bg.addChild(s);
   }
   const at = async (svg: string, x: number, y: number, w: number, z?: number) => {
-    const it = await svgObject(svg, x, y, w, px, {});
+    const it = await svgObject(room(svg), x, y, w, px, {});
     if (z !== undefined) it.zIndex = z;
     items.push(it);
     return it;

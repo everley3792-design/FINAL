@@ -57,7 +57,14 @@ export class Sim {
 
   ensure(r: CharacterRecord): CharLife {
     let c = this.doc.chars[r.id];
-    if (!c) c = this.doc.chars[r.id] = newCharLife(derivePersonality(r.id, r.persona.sliders, r.persona.traits), this.clock.dayIndex());
+    if (!c) {
+      const pers = derivePersonality(r.id, r.persona.sliders, r.persona.traits);
+      // choices made in the creator win over derived quirks; locked traits are respected by growth
+      const ex = r.persona.extra as { quirks?: Record<string, unknown>; locked?: string[] };
+      if (ex?.quirks) Object.assign(pers.quirks, ex.quirks);
+      if (Array.isArray(ex?.locked)) pers.locked = ex.locked.filter((t) => pers.traits.includes(t));
+      c = this.doc.chars[r.id] = newCharLife(pers, this.clock.dayIndex());
+    }
     return c;
   }
 

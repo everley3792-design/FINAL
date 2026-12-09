@@ -44,6 +44,12 @@ export interface SaveDoc {
   characters: CharacterRecord[];
   /** Character the player currently controls (null = everyone autonomous). */
   controlled: string | null;
+  /** null/undefined = never asked (existing players skip onboarding) */
+  onboarded?: boolean;
+  /** placed house */
+  home?: { kind: 'cottage' | 'seaside' | 'dome' | 'terrace'; x: number; y: number };
+  /** in-world tutorial progress */
+  guide?: { step: number; done: boolean };
   /** Simulation state: needs, moods, memories, relationships, journal. */
   life?: LifeDoc;
   /** Untouched snapshot of v3.x data, kept so nothing is ever lost. */

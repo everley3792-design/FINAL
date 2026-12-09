@@ -5,12 +5,13 @@ import path from 'node:path';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const out = process.env.SHOT_DIR || root;
+const out = process.env.SHOT_DIR || path.join(root, 'shots');
+(await import('node:fs')).mkdirSync(out, { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 412, height: 900 }, hasTouch: true, isMobile: true });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
-await page.goto('file://' + path.join(root, 'dist/index.html'));
+await page.goto('file://' + path.join(root, 'dist/index.html') + '?quick');
 await page.waitForFunction(() => window.OCS?.ready);
 await page.evaluate(() => window.OCS.setHour(10));
 await page.waitForTimeout(2500);

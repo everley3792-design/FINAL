@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const url = 'file://' + path.join(root, 'dist/index.html');
+const url = 'file://' + path.join(root, 'dist/index.html') + '?quick';
 const shots = process.argv.includes('--shots');
-const outDir = process.env.SHOT_DIR || root;
+const outDir = process.env.SHOT_DIR || path.join(root, 'shots');
+(await import('node:fs')).mkdirSync(outDir, { recursive: true });
 
 const BUDGET = { longFramePct: 5, domNodes: 800, idleMutationsPerFrame: 0.2 };
 

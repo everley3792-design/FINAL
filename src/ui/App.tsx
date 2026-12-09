@@ -6,6 +6,11 @@ import type { Settings } from '../core/save';
 import { DailyPanel } from './Daily';
 import { PieMenu } from './PieMenu';
 import { CamBar } from './CamBar';
+import { Guide } from './Guide';
+import { Onboarding } from './onboard/Onboarding';
+import { Creator } from './onboard/Creator';
+import { HomeEditor } from './onboard/HomeEditor';
+import { recordFromDraft } from '../sim/create';
 import { PalsPanel, StatusPanel, swatch } from './Pals';
 
 type Tab = 'home' | 'pals' | 'world' | 'create' | 'daily';
@@ -55,8 +60,11 @@ export function App() {
   const ctl = game.roster.value.find((c) => c.id === ctlId);
   const statusId = game.statusOf.value;
 
+  const [editHome, setEditHome] = useState(false);
+  const phase = game.phase.value;
   const go = (t: Tab) => {
     game.haptic(6);
+    if (t === 'daily') game.guideEvent('daily');
     setTab(t);
     setPanel(t === 'home' ? null : t);
   };
@@ -64,6 +72,10 @@ export function App() {
     setPanel(null);
     setTab('home');
   };
+
+  if (phase === 'loading') return null;
+  if (phase === 'onboard') return <Onboarding />;
+  if (editHome) return <HomeEditor onClose={() => setEditHome(false)} />;
 
   return (
     <div class="hud">
@@ -98,6 +110,7 @@ export function App() {
       </nav>
 
       {tab === 'home' && <CamBar />}
+      {tab === 'home' && !statusId && <Guide />}
       <PieMenu />
       <Sheet open={!!statusId} title="夥伴狀態" onClose={() => (game.statusOf.value = null)}>
         {statusId && <StatusPanel id={statusId} />}
@@ -106,7 +119,7 @@ export function App() {
         <ClockPanel />
       </Sheet>
       <Sheet open={panel === 'settings'} title="設定" onClose={() => setPanel('daily')}>
-        <SettingsPanel st={st} />
+        <SettingsPanel st={st} onEditHome={() => { setPanel(null); setTab('home'); setEditHome(true); }} />
       </Sheet>
       <Sheet open={panel === 'pals'} title="夥伴" onClose={close}>
         <PalsPanel />
@@ -114,9 +127,13 @@ export function App() {
       <Sheet open={panel === 'world'} title="世界" onClose={close}>
         <Pending phase="P8" what="世界地圖與多地點探索" />
       </Sheet>
-      <Sheet open={panel === 'create'} title="創作" onClose={close}>
-        <Pending phase="P9" what="工坊、服裝、家具與動畫創作" />
-      </Sheet>
+      {panel === 'create' && (
+        <Creator title="新夥伴" doneLabel="搬進小島" onCancel={close} onDone={async (d) => {
+          close();
+          const [a] = await game.welcome([recordFromDraft(d)]);
+          if (a) { game.setControlled(a.rec.id, false); game.stage.setCamMode('follow', a.rec.id); }
+        }} />
+      )}
       <Sheet open={panel === 'daily'} title="日常" onClose={close}>
         <DailyPanel onSettings={() => setPanel('settings')} />
       </Sheet>
@@ -168,7 +185,7 @@ function ClockPanel() {
   );
 }
 
-function SettingsPanel({ st }: { st: Settings }) {
+function SettingsPanel({ st, onEditHome }: { st: Settings; onEditHome: () => void }) {
   const set = (p: Partial<Settings>) => game.updateSettings(p);
   const Q: [Settings['quality'], string, string][] = [
     ['quality', '高畫質', '完整光影與環境動態'],
@@ -221,6 +238,42 @@ function SettingsPanel({ st }: { st: Settings }) {
           <button class={!st.haptics ? 'on' : ''} onClick={() => set({ haptics: false })}>關</button>
         </div>
       </div>
+      <div class="field"><span>家</span>
+        <button class="btn ghost" onClick={onEditHome}>換房子或搬家</button>
+      </div>
+      <div class="field"><span>新手引導</span>
+        <button class="btn ghost" onClick={() => game.guideReplay()}>重播新手引導</button>
+      </div>
+      <BackupField />
+    </div>
+  );
+}
+
+function BackupField() {
+  const [msg, setMsg] = useState<string | null>(null);
+  const exp = async () => {
+    const b = await game.exportBackup();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    const d = new Date();
+    a.download = `ocshimeji-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    setMsg('已匯出備份檔。');
+  };
+  const imp = async (f?: File) => {
+    if (!f) return;
+    if (!confirm('匯入會用備份取代目前的島（目前的存檔會先自動備份一份）。確定嗎？')) return;
+    const err = await game.importBackup(await f.text());
+    if (err) setMsg(err); else location.reload();
+  };
+  return (
+    <div class="field"><span>備份</span>
+      <div class="row2">
+        <button class="btn ghost" onClick={exp}>匯出備份</button>
+        <label class="btn ghost file-btn">匯入備份<input type="file" accept="application/json,.json" hidden onChange={(e) => imp((e.target as HTMLInputElement).files?.[0])} /></label>
+      </div>
+      {msg && <p class="hint" role="status">{msg}</p>}
     </div>
   );
 }
