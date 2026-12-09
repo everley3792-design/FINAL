@@ -14,6 +14,8 @@ import { attachInput } from './render/input';
 import { Texture } from 'pixi.js';
 import { budgetFor } from './core/quality';
 import { Stage } from './render/stage';
+import { Sim } from './sim/sim';
+import { newLifeDoc } from './sim/life';
 
 export interface ClockView { hm: string; date: string; phase: string; weather: Weather; season: Season; speed: number; paused: boolean; hour: number }
 
@@ -25,6 +27,7 @@ export class Game {
   doc: SaveDoc = newDoc();
   clock = new GameClock(this.doc.clock);
   stage = new Stage(this.clock);
+  sim = new Sim(this.clock, () => this.stage.actors, () => this.doc.characters);
 
   clockView = signal<ClockView>(this.readClock());
   settings = signal<Settings>(this.doc.settings);
@@ -37,6 +40,9 @@ export class Game {
   menu = signal<{ id: string; x: number; y: number } | null>(null);
   /** Character whose quick status sheet is open. */
   statusOf = signal<string | null>(null);
+  /** Bumped when sim state worth showing changes (≤ 1×/s). UI reads it to re-render. */
+  lifeVer = signal(0);
+  away = signal<string | null>(null);
 
   async boot(worldHost: HTMLElement) {
     let doc = await this.store.load().catch(() => null);
@@ -65,6 +71,17 @@ export class Game {
     await this.stage.init(worldHost, budget);
     this.stage.setReducedMotion(this.reducedMotion());
     for (const rec of doc.characters) if (rec.onIsland) await this.spawn(rec);
+    doc.life ??= newLifeDoc(this.clock.now());
+    this.sim.attach(doc.life);
+    for (const a of this.stage.actors) this.sim.bind(a);
+    this.away.value = this.sim.awaySummary;
+    this.sim.onChange = () => { this.lifeVer.value++; };
+    this.stage.onTick = (dt) => {
+      this.sim.frame(dt);
+      let home = 0;
+      for (const a of this.stage.actors) if (a.hidden) home++;
+      this.stage.homeCount = home;
+    };
     this.roster.value = [...doc.characters];
     this.setControlled(doc.controlled, false);
     this.bindInput();
@@ -123,6 +140,13 @@ export class Game {
     this.stage.cam.followId = id;
     if (haptic) this.haptic(10);
     this.save();
+  }
+
+  /** Ask a character to do an autonomous-style action (status sheet "想做的事"). */
+  doAction(id: string, actionId: string) {
+    this.menu.value = null;
+    this.statusOf.value = null;
+    if (this.sim.doAction(id, actionId)) this.haptic(8);
   }
 
   command(id: string, c: Command) {

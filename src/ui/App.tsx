@@ -3,6 +3,7 @@ import { game } from '../game';
 import { Sheet } from './Sheet';
 import type { Weather, Season } from '../core/clock';
 import type { Settings } from '../core/save';
+import { DailyPanel } from './Daily';
 import { PieMenu } from './PieMenu';
 import { PalsPanel, StatusPanel, swatch } from './Pals';
 
@@ -11,6 +12,7 @@ type Panel = null | 'clock' | 'settings' | 'pals' | 'world' | 'create' | 'daily'
 
 const WEATHER: [Weather | 'auto', string][] = [['auto', '自動'], ['clear', '晴'], ['cloudy', '陰'], ['rain', '雨'], ['storm', '雷雨'], ['snow', '雪'], ['wind', '大風'], ['fog', '霧']];
 const SEASON: [Season | 'auto', string][] = [['auto', '依日期'], ['spring', '春'], ['summer', '夏'], ['autumn', '秋'], ['winter', '冬']];
+const MOON = 'M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z';
 const WEATHER_ICON: Record<Weather, string> = {
   clear: 'M12 4v2M12 18v2M4 12h2M18 12h2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z',
   cloudy: 'M7 17.5h10a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 8 9.6 3.9 3.9 0 0 0 7 17.5z',
@@ -47,6 +49,7 @@ export function App() {
   const cv = game.clockView.value;
   const st = game.settings.value;
   const migrated = game.migrated.value;
+  const away = game.away.value;
   const ctlId = game.controlled.value;
   const ctl = game.roster.value.find((c) => c.id === ctlId);
   const statusId = game.statusOf.value;
@@ -72,11 +75,14 @@ export function App() {
 
       {/* top-right: the ONLY time/weather display */}
       <button class="chip clock-chip" onClick={() => setPanel('clock')} aria-label="時間與天氣">
-        <Icon d={WEATHER_ICON[cv.weather]} />
+        <Icon d={cv.weather === 'clear' && (cv.hour < 6 || cv.hour >= 19) ? MOON : WEATHER_ICON[cv.weather]} />
         <span class="hm">{cv.hm}</span>
         <span class="ph">{cv.paused ? '暫停' : cv.speed !== 1 ? `${cv.speed}×` : cv.phase}</span>
       </button>
 
+      {away && !migrated && (
+        <div class="toast-card" role="status" onClick={() => (game.away.value = null)}>{away}</div>
+      )}
       {migrated && (
         <div class="toast-card" role="status" onClick={() => (game.migrated.value = null)}>{migrated}</div>
       )}
@@ -110,13 +116,7 @@ export function App() {
         <Pending phase="P9" what="工坊、服裝、家具與動畫創作" />
       </Sheet>
       <Sheet open={panel === 'daily'} title="日常" onClose={close}>
-        <div class="list">
-          <button class="row-btn" onClick={() => setPanel('settings')}>
-            <Icon d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-.9-2 3.4 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.4 2.4-.9a7 7 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7 7 0 0 0 2-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z" />
-            <span>設定</span><em>畫質、主題、動態效果</em>
-          </button>
-        </div>
-        <Pending phase="P9" what="任務、商店、圖鑑、日誌" />
+        <DailyPanel onSettings={() => setPanel('settings')} />
       </Sheet>
     </div>
   );

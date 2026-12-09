@@ -11,6 +11,8 @@
   --accent-ink: #ffffff;
   --accent-soft: #dff2ea;
   --warn: #e3826a;
+  --ok: #6cbf7e;
+  --mid: #e8b95a;
   --shadow: 0 6px 18px rgba(60, 46, 24, 0.12), 0 1px 2px rgba(60, 46, 24, 0.08);
   --radius: 18px;
   --radius-sm: 12px;
@@ -172,3 +174,47 @@ input[type="range"] { width: 100%; height: 32px; accent-color: var(--accent); }
 .st-tags i { font-style: normal; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--accent-soft); }
 .st-tags.neg i { background: rgba(227, 130, 106, 0.18); }
 .pal-dot { background-size: cover; }
+
+/* P3: life status */
+.status section { display: flex; flex-direction: column; gap: 8px; }
+.status h4, .daily h4 { margin: 4px 0 0; font-size: 13px; color: var(--ink-2); letter-spacing: 0.04em; }
+.st-head > div { flex: 1; min-width: 0; }
+.st-emo { display: flex; flex-direction: column; align-items: center; font-size: 26px; line-height: 1; }
+.st-emo small { font-size: 11px; color: var(--ink-2); margin-top: 4px; font-weight: 700; }
+.st-now { display: flex; gap: 10px; align-items: baseline; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.st-now span { font-size: 12px; color: var(--ink-2); font-weight: 700; }
+.st-ill { padding: 10px 12px; border-radius: 12px; background: rgba(227, 130, 106, 0.14); font-size: 13px; line-height: 1.6; }
+.bar { position: relative; display: block; height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; flex: 1; }
+.bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--accent); transition: width 600ms var(--ease); }
+.needs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.need { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
+.need span { width: 3.2em; color: var(--ink-2); }
+.wants { display: flex; gap: 8px; flex-wrap: wrap; }
+.want { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 44px; padding: 8px 14px; border-radius: 14px; background: var(--accent-soft); text-align: left; transition: transform var(--dur-out) var(--ease); }
+.want:active { transform: scale(0.96); }
+.want em { font-style: normal; font-size: 11px; color: var(--ink-2); }
+.st-tags.mood i.neg { background: rgba(227, 130, 106, 0.18); }
+.dims { display: flex; flex-direction: column; gap: 6px; }
+.dim { display: grid; grid-template-columns: 2.6em 1fr; gap: 2px 8px; align-items: center; font-size: 12px; font-weight: 700; }
+.dim em { grid-column: 2; font-style: normal; font-weight: 400; color: var(--ink-2); font-size: 11px; }
+.rel { display: grid; grid-template-columns: 32px auto 1fr; grid-template-rows: auto auto; gap: 2px 10px; align-items: center; }
+.rel .pal-av { width: 32px; height: 32px; grid-row: span 2; }
+.rel em { font-style: normal; font-size: 12px; color: var(--ink-2); justify-self: end; }
+.rel .bar { grid-column: 2 / 4; }
+.mems { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+
+/* P3: daily journal */
+.daily { display: flex; flex-direction: column; gap: 14px; }
+.daily section { display: flex; flex-direction: column; gap: 8px; }
+.proposal { padding: 12px; border-radius: 14px; background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }
+.proposal p { margin: 0; font-size: 14px; line-height: 1.6; }
+.proposal.later { opacity: 0.7; }
+.proposal .row { display: flex; gap: 6px; flex-wrap: wrap; }
+.journal { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.journal li { display: grid; grid-template-columns: 4.6em 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.journal li.star p::before { content: "★ "; color: var(--mid); }
+.journal time { font-size: 11px; color: var(--ink-2); padding-top: 2px; font-variant-numeric: tabular-nums; }
+.journal p { margin: 0; font-size: 14px; line-height: 1.65; }
+.journal small { color: var(--ink-2); }
+.journal .sfx { margin-left: 6px; font-size: 12px; font-weight: 800; color: var(--accent); }
+.btn.wide { width: 100%; }

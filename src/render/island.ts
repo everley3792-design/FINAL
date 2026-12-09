@@ -130,3 +130,78 @@ export function buildHouse(s = 1): Container {
   (c as any).windows = windows;
   return c;
 }
+
+/**
+ * Interaction props (placeholder faceted art; P8 replaces with painted art).
+ * Each returns a container anchored at its ground point; `.anim(t)` is an
+ * optional ambient animation hook (flowers sway, pond shimmers).
+ */
+export function buildProp(kind: string): Container & { anim?: (t: number) => void } {
+  const c = new Container() as Container & { anim?: (t: number) => void };
+  const g = new Graphics();
+  c.addChild(g);
+  switch (kind) {
+    case 'bench': {
+      g.ellipse(0, 4, 30, 6).fill({ color: 0x2f4a3a, alpha: 0.18 });
+      for (const x of [-20, 20]) g.rect(x - 2, -10, 4, 12).fill(0x7a573e);
+      g.roundRect(-28, -14, 56, 6, 2).fill(0xb98a5e);
+      g.rect(-28, -9, 56, 2).fill(0x8f6646);
+      for (const x of [-22, 22]) g.rect(x - 2, -30, 4, 18).fill(0x7a573e);
+      g.roundRect(-28, -32, 56, 5, 2).fill(0xc99a6c);
+      g.roundRect(-28, -24, 56, 4, 2).fill(0xb98a5e);
+      break;
+    }
+    case 'flowerbed': {
+      g.ellipse(0, 0, 30, 11).fill(0x8a6446);
+      g.ellipse(0, -2, 27, 9).fill(0x6e4f39);
+      const flowers = new Graphics();
+      const cols = [0xf6a5b3, 0xffd27a, 0xb9a6f0, 0xffffff, 0xf58f7c];
+      for (let i = 0; i < 11; i++) {
+        const a = (i / 11) * Math.PI * 2, r = 8 + hash01(i * 7) * 12;
+        const x = Math.cos(a) * r, y = Math.sin(a) * r * 0.32 - 4;
+        flowers.moveTo(x, y).lineTo(x, y - 9).stroke({ color: 0x5c9a52, width: 1.6 });
+        flowers.circle(x, y - 10, 3.2).fill(cols[i % cols.length]);
+        flowers.circle(x, y - 10, 1.2).fill(0xfff2c4);
+      }
+      c.addChild(flowers);
+      c.anim = (t) => { flowers.skew.x = Math.sin(t * 1.6) * 0.06; };
+      break;
+    }
+    case 'pond': {
+      g.ellipse(0, 2, 42, 17).fill(0xb9a77c);
+      g.ellipse(0, 0, 38, 15).fill(0x6fb5c9);
+      g.ellipse(-6, -3, 26, 8).fill({ color: 0x9fd6e3, alpha: 0.7 });
+      const pads = new Graphics();
+      pads.ellipse(16, 4, 6, 2.6).fill(0x7fb069);
+      pads.ellipse(-18, 6, 5, 2.2).fill(0x8cc074);
+      pads.circle(17, 2.5, 1.6).fill(0xf6c1cf);
+      c.addChild(pads);
+      const shine = new Graphics().ellipse(0, 0, 10, 2).fill({ color: 0xffffff, alpha: 0.6 });
+      c.addChild(shine);
+      c.anim = (t) => { shine.x = Math.sin(t * 0.7) * 14; shine.alpha = 0.35 + Math.sin(t * 1.9) * 0.2; pads.y = Math.sin(t * 0.9) * 0.6; };
+      c.zIndex = -1000; // flat: always under characters
+      break;
+    }
+    case 'lookout': {
+      g.ellipse(0, 2, 12, 4).fill({ color: 0x2f4a3a, alpha: 0.2 });
+      g.moveTo(0, 0).lineTo(-7, -2).moveTo(0, 0).lineTo(7, -2).moveTo(0, 0).lineTo(0, -26).stroke({ color: 0x6f4f37, width: 2.4, cap: 'round' });
+      g.roundRect(-12, -34, 24, 9, 4).fill(0xd8a24a);
+      g.roundRect(8, -35, 6, 11, 2).fill(0xb7832f);
+      g.circle(-12, -29.5, 3).fill(0x8fc2d6);
+      break;
+    }
+    case 'picnic': {
+      g.poly([-30, -8, 26, -12, 32, 8, -26, 12]).fill(0xf3b8b0);
+      for (let i = 0; i < 4; i++) g.poly([-30 + i * 14.5, -8 - i, -23 + i * 14.5, -8.5 - i, -18 + i * 14.5, 11 - i, -26 + i * 14.5, 11.5 - i]).fill({ color: 0xffffff, alpha: 0.45 });
+      g.roundRect(-6, -14, 14, 9, 3).fill(0xc99a6c);
+      g.moveTo(-4, -14).quadraticCurveTo(1, -21, 6, -14).stroke({ color: 0x8f6646, width: 1.6 });
+      g.circle(14, -2, 3).fill(0xe5584f);
+      g.circle(-14, 3, 3).fill(0xf2c14e);
+      c.zIndex = -1000;
+      break;
+    }
+    default:
+      break;
+  }
+  return c;
+}

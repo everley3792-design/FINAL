@@ -1,0 +1,520 @@
+/**
+ * Simulation core. Runs on a fixed 10 Hz tick in GAME time (decoupled from
+ * rendering), owns the LifeDoc, and turns Utility-AI choices into generic
+ * actor commands. Rendering never decides anything; the sim never draws.
+ */
+import type { GameClock } from '../core/clock';
+import type { CharacterRecord } from './character';
+import { Actor, randomSpot, walkable } from '../world/actor';
+import { SPOT } from '../world/spots';
+import { ACTION, narrate, type ActionDef, type WorldView } from './actions';
+import { inBedTime, pick, prefsFromLikes, scoreAll, sleepWindow, type Agent, type Choice } from './brain';
+import {
+  addMoodlet, clamp, dailyHealth, emotion, fadeMemories, growthCheck, newCharLife, NEEDS, pruneMoodlets, rel, remember, tickNeeds,
+  type CharLife, type JournalEntry, type LifeDoc, type Need,
+} from './life';
+import { derivePersonality, gaitParams } from './personality';
+import type { Face } from '../render/rig';
+
+const TICK = 0.1; // seconds of real time per sim step
+const HOUR = 3_600_000;
+
+const NEED_EMOTE: Partial<Record<Need, string>> = { hunger: '🍙', energy: '😪', social: '💬', hygiene: '🛁', fun: '😑', comfort: '🪑' };
+
+const ARGUE = ['你怎麼這樣說啦！', '哼，不想理你了。', '明明就是你的錯……', '我才沒有！'];
+const MAKEUP = ['那個……對不起啦。', '我們和好好不好？', '上次是我不對。'];
+const SICK = ['哈啾！', '頭暈暈的……', '好想躺著……'];
+
+interface Run { tag: string; started: number; doing: number; outcome?: 'good' | 'argue'; secs: number; resp?: boolean }
+
+export class Sim {
+  doc!: LifeDoc;
+  private acc = 0;
+  private slow = 0;
+  private seq = 0;
+  private runs = new Map<string, Run>();
+  private recent = new Map<string, string[]>();
+  private emoteIn = new Map<string, number>();
+  /** "While you were away" summary from the last catch-up. */
+  awaySummary: string | null = null;
+  onChange?: () => void;
+
+  constructor(private clock: GameClock, private actors: () => Actor[], private records: () => CharacterRecord[]) {}
+
+  // ---------------------------------------------------------------- setup
+
+  attach(doc: LifeDoc) {
+    this.doc = doc;
+    for (const r of this.records()) this.ensure(r);
+    const now = this.clock.now();
+    const gap = now - doc.lastTick;
+    if (gap > 20 * 60_000) this.catchUp(gap / HOUR);
+    doc.lastTick = now;
+    // anything mid-action when the app closed restarts fresh
+    for (const c of Object.values(doc.chars)) c.act = undefined;
+  }
+
+  ensure(r: CharacterRecord): CharLife {
+    let c = this.doc.chars[r.id];
+    if (!c) c = this.doc.chars[r.id] = newCharLife(derivePersonality(r.id, r.persona.sliders, r.persona.traits), this.clock.dayIndex());
+    return c;
+  }
+
+  /** Wire a freshly spawned actor to the sim. */
+  bind(a: Actor) {
+    const c = this.ensure(a.rec);
+    a.brain = (x) => this.decide(x);
+    a.onPetted = (x) => this.petted(x);
+    a.rig.setGait?.(gaitParams(c.pers.quirks));
+  }
+
+  life(id: string) { return this.doc.chars[id]; }
+  name(id: string) { return this.records().find((r) => r.id === id)?.name ?? '?'; }
+
+  world(): WorldView {
+    const hour = this.clock.hour();
+    return { hour, weather: this.clock.weather(), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5 };
+  }
+
+  // ---------------------------------------------------------------- tick
+
+  /** Called every render frame with real dt; runs fixed sim steps. */
+  frame(dt: number) {
+    this.acc = Math.min(1, this.acc + dt);
+    while (this.acc >= TICK) {
+      this.acc -= TICK;
+      this.step();
+    }
+  }
+
+  private step() {
+    const now = this.clock.now();
+    let dh = (now - this.doc.lastTick) / HOUR;
+    this.doc.lastTick = now;
+    if (dh < 0) dh = 0;
+    if (dh > 2) { this.catchUp(dh, true); dh = 0; } // big manual time jump: settle coarsely
+    const actors = this.actors();
+    for (const a of actors) {
+      const c = this.doc.chars[a.rec.id];
+      if (!c) continue;
+      const crowd = a.hidden ? 0 : actors.filter((o) => o !== a && !o.hidden && Math.hypot(o.x - a.x, o.y - a.y) < 90).length;
+      const asleep = a.body === 'sleep' || c.act?.id === 'sleep_home';
+      tickNeeds(c, dh, crowd, asleep);
+      this.track(a, c, now);
+    }
+    if (this.clock.dayIndex() > this.doc.chars[Object.keys(this.doc.chars)[0]]?.lastDay) this.daily();
+    this.slow += TICK;
+    if (this.slow >= 1) { this.slow = 0; this.second(now); }
+  }
+
+  /** Once per real second: moods → faces, emotes, cleanup. */
+  private second(now: number) {
+    for (const a of this.actors()) {
+      const c = this.doc.chars[a.rec.id];
+      if (!c) continue;
+      pruneMoodlets(c, now);
+      const e = emotion(c);
+      a.baseFace = (e === 'sick' || e === 'sad' || e === 'lonely' || e === 'tired' ? 'sad' : e === 'grumpy' ? 'grumpy' : 'normal') as Face;
+      a.speedMul = c.ill ? 0.7 : c.needs.energy < 0.2 ? 0.82 : 1;
+      // thought bubbles
+      const left = (this.emoteIn.get(a.rec.id) ?? 4 + Math.random() * 6) - 1;
+      this.emoteIn.set(a.rec.id, left);
+      if (left > 0 || a.hidden || a.body === 'sleep' || a.body === 'walk') continue;
+      this.emoteIn.set(a.rec.id, 7 + Math.random() * 9);
+      const def = c.act && ACTION.get(c.act.id);
+      if (def?.emotes && this.runs.get(a.rec.id)?.doing) a.emote(this.runs.get(a.rec.id)?.outcome === 'argue' ? '💢' : def.emotes[Math.floor(Math.random() * def.emotes.length)]);
+      else if (c.ill && Math.random() < 0.5) a.say(SICK[Math.floor(Math.random() * SICK.length)], 2.2);
+      else {
+        const low = NEEDS.filter((n) => c.needs[n] < 0.25 && NEED_EMOTE[n]).sort((x, y) => c.needs[x] - c.needs[y])[0];
+        if (low) a.emote(NEED_EMOTE[low]!);
+        else if (Math.random() < 0.08) a.say(a.line('idle'), 3);
+      }
+    }
+    this.onChange?.();
+  }
+
+  // ---------------------------------------------------------------- deciding
+
+  agents(): Agent[] {
+    return this.actors().map((a) => {
+      const c = this.doc.chars[a.rec.id];
+      // Friends may interrupt a daydream, never a meal, a nap, a bath or a player's request.
+      const d = c?.act ? ACTION.get(c.act.id) : undefined;
+      const interruptible = !d || (!d.social && !d.hide && !d.tags.includes('eat') && d.body !== 'sleep' && c.act?.by !== 'player');
+      return {
+        id: a.rec.id, name: a.rec.name, life: c, x: a.x, y: a.y,
+        approachable: !!c && !a.hidden && !a.culled && !a.controlled && a.body !== 'sleep' && interruptible,
+        prefs: prefsFromLikes(a.rec.persona.likes, a.rec.persona.dislikes),
+      };
+    }).filter((g) => g.life);
+  }
+
+  /** Top choices for one character (used by the brain and the "想做的事" UI). */
+  choices(id: string): Choice[] {
+    const ags = this.agents();
+    const self = ags.find((g) => g.id === id);
+    if (!self) return [];
+    return scoreAll(self, ags, this.world(), this.doc, this.recent.get(id) ?? []);
+  }
+
+  private decide(a: Actor) {
+    const c = this.doc.chars[a.rec.id];
+    if (!c || c.act) return;
+    const ch = pick(this.choices(a.rec.id));
+    if (ch) this.execute(a, ch, 'ai');
+    else this.stroll(a);
+  }
+
+  private stroll(a: Actor) {
+    const p = randomSpot();
+    a.command({ k: 'walk', x: p.x, y: p.y });
+  }
+
+  /** Player asked a character to do something (pie menu / status sheet). */
+  doAction(id: string, actionId: string): boolean {
+    const a = this.actors().find((x) => x.rec.id === id);
+    const def = ACTION.get(actionId);
+    if (!a || !def) return false;
+    let partner: string | undefined;
+    if (def.at === 'partner') {
+      partner = this.choices(id).find((ch) => ch.act.id === actionId)?.partner;
+      if (!partner) { a.say('現在找不到人一起耶……', 2.4); return false; }
+    }
+    this.finish(a, false);
+    this.execute(a, { act: def, partner, score: 1 }, 'player');
+    return true;
+  }
+
+  private execute(a: Actor, ch: Choice, by: 'ai' | 'player') {
+    const c = this.doc.chars[a.rec.id];
+    const def = ch.act;
+    const tag = `${def.id}#${++this.seq}`;
+    const secs = def.secs[0] + Math.random() * (def.secs[1] - def.secs[0]);
+    const now = this.clock.now();
+    let x = a.x, y = a.y, face: 1 | -1 | undefined;
+
+    if (def.at === 'partner') {
+      const p = this.actors().find((o) => o.rec.id === ch.partner);
+      const pc = p && this.doc.chars[p.rec.id];
+      if (!p || !pc) return this.stroll(a);
+      this.finish(p, false);
+      const side = a.x < p.x ? -1 : 1;
+      x = p.x + side * 30;
+      y = p.y + 2;
+      if (!walkable(x, y)) { x = p.x - side * 30; }
+      pc.act = { id: def.id, phase: 'do', spot: 'partner', x: p.x, y: p.y, startAt: now, endAt: 0, partner: a.rec.id, by };
+      this.runs.set(p.rec.id, { tag: 'resp:' + tag, started: now, doing: now, secs: secs + 20, resp: true });
+      p.plan([{ k: 'act', body: def.social === 'play' ? 'hop' : 'idle', face: def.social === 'care' ? 'normal' : undefined, dur: secs + 20, lookAt: a.rec.id, tag: 'resp:' + tag }]);
+      p.emote(def.social === 'care' ? '🥹' : '❗');
+      a.plan([
+        { k: 'walk', x, y, tag },
+        { k: 'act', body: def.body, dur: secs, lookAt: p.rec.id, tag },
+      ]);
+    } else if (def.hide) {
+      const sp = SPOT.get('door')!.use[0];
+      x = sp.x; y = sp.y;
+      a.plan([
+        { k: 'walk', x, y, tag },
+        { k: 'hide', dur: def.untilHour ? Infinity : secs, tag },
+      ]);
+    } else {
+      if (def.at === 'wander') ({ x, y } = randomSpot());
+      else if (def.at !== 'here') {
+        const sp = SPOT.get(def.at)!;
+        const used = new Set(Object.values(this.doc.chars).filter((o) => o !== c && o.act?.spot === def.at).map((o) => `${o.act!.x},${o.act!.y}`));
+        const slot = sp.use.find((u) => !used.has(`${u.x},${u.y}`)) ?? sp.use[0];
+        x = slot.x; y = slot.y; face = slot.face;
+      }
+      const cmds: Parameters<Actor['plan']>[0] = [];
+      if (Math.hypot(x - a.x, y - a.y) > 4) cmds.push({ k: 'walk', x, y, tag });
+      cmds.push({ k: 'act', body: def.body, dur: secs, facing: face, tag });
+      a.plan(cmds);
+    }
+
+    let endAt = 0;
+    if (def.untilHour) {
+      const { wake } = sleepWindow(c.pers.traits);
+      const d = this.clock.date();
+      d.setHours(wake, Math.floor(Math.random() * 40), 0, 0);
+      endAt = d.getTime();
+      if (endAt <= now) endAt += 24 * HOUR;
+      if (!inBedTime(this.clock.hour(), c.pers.traits)) endAt = now + (1.5 + Math.random()) * HOUR; // emergency nap
+    }
+    c.act = { id: def.id, phase: 'go', spot: def.at === 'partner' ? 'partner' : String(def.at), x, y, startAt: now, endAt, partner: ch.partner, by };
+    this.runs.set(a.rec.id, { tag, started: now, doing: 0, secs });
+    const rec = this.recent.get(a.rec.id) ?? [];
+    rec.unshift(def.id);
+    this.recent.set(a.rec.id, rec.slice(0, 5));
+    if (def.id === 'sleep_home') a.emote('🌙');
+  }
+
+  // ---------------------------------------------------------------- tracking
+
+  private track(a: Actor, c: CharLife, now: number) {
+    const act = c.act;
+    const run = this.runs.get(a.rec.id);
+    if (!act || !run) return;
+    const def = ACTION.get(act.id)!;
+    const tagNow = a.curTag;
+
+    if (run.resp) {
+      // responder: released by the initiator, or interrupted by the player
+      if (tagNow !== run.tag) { c.act = undefined; this.runs.delete(a.rec.id); }
+      return;
+    }
+
+    if (!run.doing && tagNow === run.tag && a.body !== 'walk' && (a.hidden || a.body === def.body || def.at === 'partner')) {
+      run.doing = now;
+      act.phase = 'do';
+      if (def.social) this.socialStart(a, c, def, run);
+    }
+    if (act.endAt && run.doing && now >= act.endAt) {
+      // timed hidden action (sleep): the sim ends it
+      this.complete(a, c, def, run, 1);
+      a.plan([{ k: 'show' }]);
+      return;
+    }
+    if (tagNow !== run.tag) {
+      const ok = a.lastEnd.tag === run.tag && a.lastEnd.ok;
+      const frac = ok ? 1 : run.doing ? Math.min(1, (now - run.doing) / Math.max(1, run.secs * 1000 * this.clock.s.speed)) : 0;
+      this.complete(a, c, def, run, ok ? 1 : frac);
+    }
+  }
+
+  /** Stop tracking (player interrupt etc.) and apply partial effects. */
+  private finish(a: Actor, _ok: boolean) {
+    const c = this.doc.chars[a.rec.id];
+    const run = this.runs.get(a.rec.id);
+    if (!c?.act || !run) { if (c) c.act = undefined; return; }
+    if (run.resp) { c.act = undefined; this.runs.delete(a.rec.id); return; }
+    const def = ACTION.get(c.act.id)!;
+    this.complete(a, c, def, run, run.doing ? 0.5 : 0);
+  }
+
+  private complete(a: Actor, c: CharLife, def: ActionDef, run: Run, frac: number) {
+    const now = this.clock.now();
+    const partnerId = c.act?.partner;
+    c.act = undefined;
+    this.runs.delete(a.rec.id);
+    if (partnerId) this.release(partnerId, run.tag);
+    if (frac <= 0) return;
+
+    const argue = run.outcome === 'argue';
+    for (const [n, g] of Object.entries(def.gain) as [Need, number][]) c.needs[n] = clamp(c.needs[n] + g * frac * (argue && n === 'social' ? -0.5 : 1));
+    for (const t of def.tags) c.counters[t] = (c.counters[t] ?? 0) + 1;
+    c.counters['a:' + def.id] = (c.counters['a:' + def.id] ?? 0) + 1;
+    if (this.world().night) c.counters.night = (c.counters.night ?? 0) + 1;
+    if (this.clock.weather() === 'rain' && !def.hide) c.counters.rainedOn = (c.counters.rainedOn ?? 0) + 1;
+    if (frac < 0.6) return;
+
+    const pc = partnerId ? this.doc.chars[partnerId] : undefined;
+    const A = a.rec.name, B = partnerId ? this.name(partnerId) : '';
+    if (pc && partnerId) {
+      const r = rel(this.doc, a.rec.id, partnerId);
+      r.last = now;
+      r.chats++;
+      if (argue) {
+        this.journal({ t: now, who: [a.rec.id, partnerId], text: `${A}和${B}吵架了，兩個人都氣鼓鼓的。`, sfx: '哼！', star: true });
+        return;
+      }
+      for (const [n, g] of Object.entries(def.gain) as [Need, number][]) if (n === 'social' || n === 'fun') pc.needs[n] = clamp(pc.needs[n] + g * 0.8);
+      const compat = compatibility(c, pc);
+      r.fam = Math.min(1, r.fam + 0.03);
+      r.aff = Math.max(-1, Math.min(1, r.aff + (0.02 + compat * 0.05) * (def.social === 'care' || def.social === 'share' ? 2 : 1)));
+      if (def.social === 'care') {
+        addMoodlet(pc, { id: 'cared', text: `${A}來關心我`, emo: 'happy', v: 0.3, hours: 8, src: a.rec.id }, now);
+        remember(pc, { t: now, kind: 'cared', text: `生病時${A}來照顧我`, with: [a.rec.id], emo: 'happy', importance: 0.6 });
+      } else if (def.social === 'makeup') {
+        r.aff = Math.max(r.aff, 0.15);
+        for (const x of [c, pc]) {
+          x.moodlets = x.moodlets.filter((m) => m.id !== 'argue');
+          for (const m of x.memories) if (m.kind === 'argue' && m.with.includes(x === c ? partnerId : a.rec.id)) m.kind = 'argue_resolved';
+          addMoodlet(x, { id: 'makeup', text: '和好了', emo: 'content', v: 0.2, hours: 6 }, now);
+        }
+        remember(c, { t: now, kind: 'makeup', text: `和${B}和好了`, with: [partnerId], emo: 'content', importance: 0.6 });
+      } else {
+        addMoodlet(c, { id: 'chat', text: `和${B}${def.label}`, emo: 'happy', v: 0.15, hours: 3, src: partnerId }, now);
+        addMoodlet(pc, { id: 'chat', text: `和${A}${def.label}`, emo: 'happy', v: 0.15, hours: 3, src: a.rec.id }, now);
+        if (r.chats === 1) {
+          remember(c, { t: now, kind: 'first', text: `第一次和${B}${def.label}`, with: [partnerId], emo: 'happy', importance: 0.5 });
+          remember(pc, { t: now, kind: 'first', text: `第一次和${A}${def.label}`, with: [a.rec.id], emo: 'happy', importance: 0.5 });
+        }
+      }
+    } else if (def.importance) {
+      remember(c, { t: now, kind: def.id, text: def.label, with: [], emo: 'happy', importance: def.importance });
+    }
+    const loud = !!partnerId || !!def.importance || Math.random() < 0.45;
+    if (loud) {
+      const tpl = def.narr[Math.floor(Math.random() * def.narr.length)];
+      this.journal({ t: now, who: partnerId ? [a.rec.id, partnerId] : [a.rec.id], text: narrate(tpl, A, B, SPOT.get(def.at as any)?.name ?? ''), sfx: def.sfx?.[Math.floor(Math.random() * def.sfx.length)], dur: Math.round((now - run.started) / 60_000) });
+    }
+  }
+
+  private release(id: string, tag: string) {
+    const p = this.actors().find((x) => x.rec.id === id);
+    const run = this.runs.get(id);
+    if (!p || !run?.resp || run.tag !== 'resp:' + tag) return;
+    this.runs.delete(id);
+    const pc = this.doc.chars[id];
+    if (pc) pc.act = undefined;
+    if (p.curTag === run.tag) p.plan([]);
+  }
+
+  /** Decide how a social action goes, the moment both are together. */
+  private socialStart(a: Actor, c: CharLife, def: ActionDef, run: Run) {
+    const pid = c.act?.partner;
+    const p = pid ? this.actors().find((x) => x.rec.id === pid) : undefined;
+    const pc = pid ? this.doc.chars[pid] : undefined;
+    if (!p || !pc || !pid) return;
+    let argue = 0;
+    if (def.social === 'chat' || def.social === 'play') {
+      const r = rel(this.doc, a.rec.id, pid);
+      const grump = (x: CharLife) => (emotion(x) === 'grumpy' || emotion(x) === 'tired' || emotion(x) === 'hungry' ? 0.12 : 0);
+      const hot = (x: CharLife) => (x.pers.traits.includes('hothead') ? 0.06 : 0) + (x.pers.traits.includes('sharp') ? 0.04 : 0);
+      argue = 0.03 + grump(c) + grump(pc) + hot(c) + hot(pc) + (c.pers.dims.confront - 0.5) * 0.06 + (r.aff < 0 ? 0.08 : 0) - compatibility(c, pc) * 0.04;
+    }
+    if (Math.random() < Math.max(0, argue)) {
+      run.outcome = 'argue';
+      const now = this.clock.now();
+      const r = rel(this.doc, a.rec.id, pid);
+      r.aff = Math.max(-1, r.aff - 0.15);
+      for (const [x, other, oname] of [[c, pid, this.name(pid)], [pc, a.rec.id, a.rec.name]] as const) {
+        addMoodlet(x, { id: 'argue', text: `跟${oname}吵架了`, emo: 'grumpy', v: -0.3 - x.pers.dims.sensitive * 0.2, hours: 6 + x.pers.dims.sensitive * 6, src: other }, now);
+        remember(x, { t: now, kind: 'argue', text: `和${oname}吵架`, with: [other], emo: 'grumpy', importance: 0.6 });
+      }
+      a.plan([{ k: 'act', body: 'idle', face: 'grumpy', dur: 4, lookAt: pid, tag: run.tag }]);
+      p.plan([{ k: 'act', body: 'idle', face: 'grumpy', dur: 4.5, lookAt: a.rec.id, tag: this.runs.get(pid)?.tag }]);
+      a.say(ARGUE[Math.floor(Math.random() * ARGUE.length)], 2.6);
+      run.secs = 4;
+    } else {
+      run.outcome = 'good';
+      if (def.social === 'makeup') a.say(MAKEUP[Math.floor(Math.random() * MAKEUP.length)], 2.6);
+      else if (def.social === 'care') a.say('你還好嗎？', 2.2);
+      else if (def.emotes) a.emote(def.emotes[0]);
+    }
+  }
+
+  // ---------------------------------------------------------------- player touch
+
+  private petted(a: Actor) {
+    const c = this.doc.chars[a.rec.id];
+    if (!c) return;
+    const now = this.clock.now();
+    const shy = c.pers.traits.includes('touchshy') && !c.moodlets.some((m) => m.id === 'petted');
+    if (shy) addMoodlet(c, { id: 'startled', text: '突然被摸，嚇一跳', emo: 'embarrassed', v: -0.05, hours: 0.5 }, now);
+    addMoodlet(c, { id: 'petted', text: '被你摸摸', emo: 'happy', v: 0.2, hours: 2 }, now);
+    c.needs.social = clamp(c.needs.social + 0.06);
+    c.needs.comfort = clamp(c.needs.comfort + 0.04);
+    c.counters.petted = (c.counters.petted ?? 0) + 1;
+    if (c.counters.petted % 8 === 1) this.journal({ t: now, who: [a.rec.id], text: shy ? `你摸了摸${a.rec.name}，他嚇了一跳，然後又湊了過來。` : `你摸了摸${a.rec.name}，他舒服得瞇起了眼睛。`, sfx: '呼嚕呼嚕' });
+  }
+
+  // ---------------------------------------------------------------- daily & offline
+
+  private daily() {
+    const today = this.clock.dayIndex();
+    const now = this.clock.now();
+    for (const r of this.records()) {
+      const c = this.doc.chars[r.id];
+      if (!c || c.lastDay >= today) continue;
+      const days = Math.min(3, today - c.lastDay);
+      c.lastDay = today;
+      fadeMemories(c, days);
+      const h = dailyHealth(c, (c.counters.rainedOn ?? 0) > 6);
+      c.counters.rainedOn = 0;
+      if (h === 'caught') {
+        addMoodlet(c, { id: 'ill', text: c.ill?.kind === 'tummy' ? '肚子痛' : '感冒了', emo: 'sick', v: -0.25, hours: 24 }, now);
+        remember(c, { t: now, kind: 'ill', text: c.ill?.kind === 'tummy' ? '吃壞肚子' : '感冒了', with: [], emo: 'sick', importance: 0.4 });
+        this.journal({ t: now, who: [r.id], text: `${r.name}${c.ill?.kind === 'tummy' ? '吃壞肚子了，今天要多休息。' : '感冒了，鼻子紅紅的。'}`, sfx: '哈啾！', star: true });
+      } else if (h === 'recovered') {
+        c.moodlets = c.moodlets.filter((m) => m.id !== 'ill');
+        addMoodlet(c, { id: 'well', text: '病好了！', emo: 'happy', v: 0.25, hours: 8 }, now);
+        this.journal({ t: now, who: [r.id], text: `${r.name}的病好了，又活蹦亂跳的。`, star: true });
+      }
+      const g = growthCheck(r.id, r.name, c, this.doc.proposals, now);
+      if (g) this.doc.proposals.push(g);
+    }
+  }
+
+  /**
+   * Coarse catch-up for time the app was closed (or a manual jump). Never
+   * punishing: characters look after themselves, needs never end below 0.3,
+   * and a few highlights go into the journal as "while you were away".
+   */
+  catchUp(hours: number, quiet = false) {
+    const H = Math.min(48, hours);
+    const steps = Math.ceil(H);
+    const startHour = (this.clock.hour() - H + 48) % 24;
+    const ags = this.agents().length ? this.agents() : this.records().map((r) => ({ id: r.id, name: r.name, life: this.doc.chars[r.id], x: 0, y: 0, approachable: true, prefs: prefsFromLikes(r.persona.likes, r.persona.dislikes) }));
+    const lines: string[] = [];
+    for (let s = 0; s < steps; s++) {
+      const hour = (startHour + s) % 24;
+      const w: WorldView = { hour, weather: 'clear', season: this.clock.season(), night: hour < 5.5 || hour >= 19.5 };
+      for (const g of ags) {
+        const c = g.life;
+        if (!c) continue;
+        const bed = inBedTime(hour, c.pers.traits);
+        tickNeeds(c, H / steps, 0.4, bed);
+        if (bed) { c.needs.energy = clamp(c.needs.energy + 0.13); continue; }
+        const ch = pick(scoreAll(g, ags, w, this.doc, []));
+        if (!ch) continue;
+        for (const [n, v] of Object.entries(ch.act.gain) as [Need, number][]) c.needs[n] = clamp(c.needs[n] + v * 0.8);
+        for (const t of ch.act.tags) c.counters[t] = (c.counters[t] ?? 0) + 1;
+        if (!quiet && lines.length < 6 && Math.random() < 0.25) {
+          const tpl = ch.act.narr[Math.floor(Math.random() * ch.act.narr.length)];
+          const b = ch.partner ? ags.find((x) => x.id === ch.partner)?.name ?? '' : '';
+          const text = narrate(tpl, g.name, b);
+          lines.push(text);
+          this.journal({ t: this.clock.now() - (H - s) * HOUR, who: ch.partner ? [g.id, ch.partner] : [g.id], text, note: '你不在的時候' });
+          if (ch.partner) {
+            const r = rel(this.doc, g.id, ch.partner);
+            r.fam = Math.min(1, r.fam + 0.02);
+            r.aff = Math.min(1, r.aff + 0.02);
+          }
+        }
+      }
+    }
+    for (const g of ags) if (g.life) for (const n of NEEDS) g.life.needs[n] = Math.max(0.3, g.life.needs[n]);
+    if (!quiet && hours >= 1) this.awaySummary = lines.length ? `你離開了 ${Math.round(hours)} 小時，大家過得很好：${lines[0]}` : `你離開了 ${Math.round(hours)} 小時，大家都過得很平靜。`;
+    if (this.clock.dayIndex() > (Object.values(this.doc.chars)[0]?.lastDay ?? 0)) this.daily();
+  }
+
+  journal(e: JournalEntry) {
+    const j = this.doc.journal;
+    const last = j[j.length - 1];
+    if (last && last.text === e.text && e.t - last.t < 2 * HOUR) return;
+    j.push(e);
+    if (j.length > 400) j.splice(0, j.length - 400);
+    this.onChange?.();
+  }
+
+  // ---------------------------------------------------------------- growth decisions
+
+  resolveProposal(id: string, choice: 'accept' | 'decline' | 'later' | 'never') {
+    const i = this.doc.proposals.findIndex((p) => p.id === id);
+    if (i < 0) return;
+    const p = this.doc.proposals[i];
+    const c = this.doc.chars[p.char];
+    if (choice === 'later') { p.status = 'later'; return; }
+    this.doc.proposals.splice(i, 1);
+    if (!c) return;
+    if (choice === 'accept' && !c.pers.traits.includes(p.trait)) {
+      c.pers.traits.push(p.trait);
+      this.journal({ t: this.clock.now(), who: [p.char], text: `${this.name(p.char)}的個性有了一點變化。`, star: true });
+    } else if (choice === 'never' || choice === 'decline') {
+      c.noPropose.push(p.trait);
+      // declining resets the habit counter so it isn't asked again immediately
+    }
+    this.onChange?.();
+  }
+}
+
+/** 0..1 similarity on the dims that matter most for getting along. */
+export function compatibility(a: CharLife, b: CharLife): number {
+  const keys = ['outgoing', 'humor', 'curious', 'meticulous', 'patient', 'romantic'] as const;
+  let d = 0;
+  for (const k of keys) d += Math.abs(a.pers.dims[k] - b.pers.dims[k]);
+  const sim = 1 - d / keys.length;
+  const warm = (a.pers.dims.empathy + b.pers.dims.empathy) / 2;
+  return Math.max(0, Math.min(1, sim * 0.7 + warm * 0.3));
+}

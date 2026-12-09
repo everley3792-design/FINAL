@@ -9,6 +9,7 @@
  */
 import { ClockState, defaultClock } from './clock';
 import type { CharacterRecord } from '../sim/character';
+import type { LifeDoc } from '../sim/life';
 
 export const SAVE_VERSION = 4;
 const DB_NAME = 'ocs4';
@@ -41,6 +42,8 @@ export interface SaveDoc {
   characters: CharacterRecord[];
   /** Character the player currently controls (null = everyone autonomous). */
   controlled: string | null;
+  /** Simulation state: needs, moods, memories, relationships, journal. */
+  life?: LifeDoc;
   /** Untouched snapshot of v3.x data, kept so nothing is ever lost. */
   legacy?: { importedAt: number; localStorage: Record<string, unknown>; idb: Record<string, unknown[]> };
 }

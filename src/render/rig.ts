@@ -17,8 +17,8 @@
 import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import type { Look } from '../sim/character';
 
-export type Body = 'idle' | 'walk' | 'sit' | 'sleep' | 'pet' | 'hop' | 'wave';
-export type Face = 'normal' | 'happy' | 'closed' | 'surprised';
+export type Body = 'idle' | 'walk' | 'sit' | 'sleep' | 'pet' | 'hop' | 'wave' | 'eat' | 'busy' | 'gaze';
+export type Face = 'normal' | 'happy' | 'closed' | 'surprised' | 'sad' | 'grumpy';
 
 export interface Pose {
   body: Body;
@@ -38,6 +38,8 @@ export interface Pose {
 export interface Rig {
   view: Container;
   update(dt: number, p: Pose): void;
+  /** Optional: personality quirks → gait shape. */
+  setGait?(g: { bob: number; stride: number; swing: number }): void;
   /** Local hit radius (for input). */
   hit: { rx: number; ry: number; cy: number };
   destroy(): void;
@@ -117,6 +119,8 @@ export class CatRig implements Rig {
   private eyesWow = new Graphics();
   private mouth = new Graphics();
   private mouthOpen = new Graphics();
+  private mouthSad = new Graphics();
+  private gait = { bob: 1, stride: 1, swing: 1 };
   private zzz: Text[] = [];
 
   // state
@@ -327,9 +331,11 @@ export class CatRig implements Rig {
     else this.mouth.stroke({ color: INK, width: 1.7, cap: 'round', join: 'round' });
     this.mouthOpen.ellipse(0, my + 1.8, 2.8, 3.2).fill(0x8c4a55);
     this.mouthOpen.visible = false;
+    this.mouthSad.moveTo(-3.2, my + 2.6).quadraticCurveTo(0, my - 0.6, 3.2, my + 2.6).stroke({ color: INK, width: 1.7, cap: 'round' });
+    this.mouthSad.visible = false;
 
     const face = new Container();
-    face.addChild(ck, this.eyes, brows, this.mouth, this.mouthOpen);
+    face.addChild(ck, this.eyes, brows, this.mouth, this.mouthOpen, this.mouthSad);
     face.y = 2;
     (this.head as any).face = face;
 
@@ -428,12 +434,15 @@ export class CatRig implements Rig {
     g.poly(p).fill(c);
   }
 
+  setGait(g: { bob: number; stride: number; swing: number }) { this.gait = g; }
+
   update(dt: number, p: Pose) {
     this.t += dt;
     const t = this.t;
     const speed = Math.hypot(p.vx, p.vy);
     const walking = p.body === 'walk' && speed > 2;
-    const sitting = p.body === 'sit' ? 1 : 0;
+    const sitting = p.body === 'sit' || p.body === 'eat' || p.body === 'gaze' ? 1 : 0;
+    const busy = p.body === 'busy';
     const sleeping = p.body === 'sleep' ? 1 : 0;
     const petting = p.body === 'pet';
 
@@ -441,7 +450,7 @@ export class CatRig implements Rig {
     this.flip.scale.x = this.turn.step(p.facing, dt);
 
     // --- gait: phase advances with distance → no foot sliding
-    const STRIDE = 20;
+    const STRIDE = 20 * this.gait.stride;
     const amp = this.gaitAmp.step(walking ? Math.min(1, speed / 55) : 0, dt);
     this.phase += (speed / STRIDE) * dt * (walking ? 1 : 0);
     if (!walking) this.phase += (Math.round(this.phase / Math.PI) * Math.PI - this.phase) * Math.min(1, dt * 8); // settle feet
@@ -450,8 +459,9 @@ export class CatRig implements Rig {
     const sit = this.sitS.step(sitting, dt);
     const sleep = this.sleepS.step(sleeping, dt);
 
-    this.legF.rotation = s * 0.62 * amp - sit * 1.25 - sleep * 1.35;
-    this.legB.rotation = -s * 0.62 * amp - sit * 1.1 - sleep * 1.35;
+    const crouch = busy ? 1 : 0;
+    this.legF.rotation = s * 0.62 * amp * this.gait.swing - crouch * 0.35 - sit * 1.25 - sleep * 1.35;
+    this.legB.rotation = -s * 0.62 * amp * this.gait.swing + crouch * 0.2 - sit * 1.1 - sleep * 1.35;
     this.legF.y = -13 - Math.max(0, -s) * 2.5 * amp;
     this.legB.y = -13 - Math.max(0, s) * 2.5 * amp;
 
@@ -475,11 +485,11 @@ export class CatRig implements Rig {
     const breathRate = sleep > 0.5 ? 0.9 : 2.1;
     const breath = Math.sin(t * breathRate) * (sleep > 0.5 ? 0.035 : 0.018);
 
-    const bob = -Math.abs(s) * 2.6 * amp;
+    const bob = -Math.abs(s) * 2.6 * amp * this.gait.bob;
     this.lean.step(walking ? Math.sign(p.vx * p.facing || 0) * Math.min(1, speed / 60) * 0.09 : 0, dt);
-    this.bob.position.y = bob + this.hopY + sit * 7 + sleep * 11;
+    this.bob.position.y = bob + this.hopY + sit * 7 + sleep * 11 + crouch * 3;
     this.bob.scale.set(1 / Math.sqrt(sq), sq);
-    this.bob.rotation = s * 0.035 * amp + this.lean.x + sleep * 0.12;
+    this.bob.rotation = s * 0.035 * amp + this.lean.x + sleep * 0.12 + crouch * 0.14;
     this.torso.scale.y = 1 + breath;
     this.torso.y = -breath * 36;
 
@@ -490,6 +500,8 @@ export class CatRig implements Rig {
       armF = -2.4 + Math.sin(this.waveT * 12) * 0.35;
     } else this.waveT = 0;
     if (petting) { armF = 0.5; armB = 0.4; }
+    if (p.body === 'eat') { armF = -1.5 + Math.max(0, Math.sin(t * 5)) * 0.5; armB = -0.9; }
+    if (busy) { armF = -0.9 + Math.sin(t * 7) * 0.45; armB = -0.7 + Math.sin(t * 7 + 1.6) * 0.4; }
     this.armF.rotation = armF + sleep * 1.2;
     this.armB.rotation = armB + sleep * 1.2;
 
@@ -498,7 +510,10 @@ export class CatRig implements Rig {
     this.head.y = -35 - (bob - hy) * 0.6 - breath * 28 + sleep * 3;
     const lk = this.lookS.step(p.look, dt);
     const petTilt = petting ? Math.sin(t * 5) * 0.12 + 0.12 : 0;
-    this.head.rotation = this.headRot.step(lk * 0.1 + petTilt + c * 0.03 * amp + sleep * 0.32, dt);
+    const droop = p.face === 'sad' ? 0.1 : 0;
+    const up = p.body === 'gaze' ? -0.3 : busy ? 0.2 : p.body === 'eat' ? Math.sin(t * 5) * 0.05 + 0.06 : 0;
+    this.head.rotation = this.headRot.step(lk * 0.1 + petTilt + c * 0.03 * amp + sleep * 0.32 + droop + (p.body === 'gaze' ? -0.22 : 0), dt);
+    this.head.y += up * 10 + droop * 12;
     const face = (this.head as any).face as Container;
     face.x = lk * 3.5 + 2;
 
@@ -534,13 +549,15 @@ export class CatRig implements Rig {
     let mode: Face = p.face;
     if (sleeping) mode = 'closed';
     else if (petting) mode = 'happy';
-    this.eyesOpen.visible = mode === 'normal';
+    const lidded = mode === 'sad' || mode === 'grumpy';
+    this.eyesOpen.visible = mode === 'normal' || lidded;
     this.eyesHappy.visible = mode === 'happy';
     this.eyesClosed.visible = mode === 'closed';
     this.eyesWow.visible = mode === 'surprised';
-    this.eyes.scale.y = mode === 'normal' && this.blinking ? 0.12 : 1;
+    this.eyes.scale.y = (mode === 'normal' || lidded) && this.blinking ? 0.12 : mode === 'grumpy' ? 0.5 : mode === 'sad' ? 0.75 : 1;
     this.mouthOpen.visible = mode === 'surprised' || (petting && Math.sin(t * 3) > 0.6);
-    this.mouth.visible = !this.mouthOpen.visible;
+    this.mouthSad.visible = !this.mouthOpen.visible && lidded;
+    this.mouth.visible = !this.mouthOpen.visible && !lidded;
 
     // --- shadow follows hop height; selection ring pulses
     const lift = Math.min(1, -this.hopY / 60);
@@ -628,7 +645,7 @@ export class SpriteRig implements Rig {
     const sq = this.squash.step(1, dt);
     const sleep = p.body === 'sleep';
     const breath = Math.sin(this.t * (sleep ? 0.9 : 2.1)) * (sleep ? 0.03 : 0.015);
-    this.sprite.y = -Math.abs(s) * 3 * a + this.hopY + (p.body === 'sit' ? 3 : 0);
+    this.sprite.y = -Math.abs(s) * 3 * a + this.hopY + (p.body === 'sit' || p.body === 'eat' || p.body === 'gaze' ? 3 : 0);
     this.sprite.rotation = s * 0.06 * a + (sleep ? 0.12 : 0) + (p.body === 'pet' ? Math.sin(this.t * 6) * 0.05 : 0);
     this.flip.scale.y = sq * (1 + breath);
     this.flip.scale.x *= 1 / Math.sqrt(sq);

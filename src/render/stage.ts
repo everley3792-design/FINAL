@@ -9,7 +9,8 @@ import type { GameClock, Weather } from '../core/clock';
 import type { RenderBudget } from '../core/quality';
 import { gradeAt, lerpColor, type Grade } from './palette';
 import { cloudTex, dotTex, glowTex, rampTex, streakTex } from './textures';
-import { buildHouse, buildIsland, buildTree, ISLAND } from './island';
+import { buildHouse, buildIsland, buildProp, buildTree, ISLAND } from './island';
+import { SPOTS } from '../world/spots';
 import { hash01 } from '../core/clock';
 import { Actor, OBSTACLES } from '../world/actor';
 
@@ -31,6 +32,9 @@ export class Stage {
   private island = new Container();
   private trees: Container[] = [];
   private house!: Container;
+  private props: (Container & { anim?: (t: number) => void })[] = [];
+  /** someone is home (house windows glow at night) */
+  homeCount = 0;
   private ambient!: Sprite;
   private fx = new Container();
   /** Screen-space overlay (speech bubbles, markers): not zoomed, not tinted. */
@@ -139,9 +143,16 @@ export class Stage {
     OBSTACLES.length = 0;
     OBSTACLES.push({ x: -60, y: -46, rx: 58, ry: 20 });
     for (const t of this.trees) OBSTACLES.push({ x: t.x, y: t.y, rx: 12, ry: 6 });
+    for (const sp of SPOTS) {
+      if (sp.id === 'door' || sp.id === 'fruit') continue;
+      const p = buildProp(sp.id);
+      p.position.set(sp.x, sp.y);
+      this.props.push(p);
+      if (sp.block) OBSTACLES.push({ x: sp.x, y: sp.y + (sp.block.dy ?? 0), rx: sp.block.rx, ry: sp.block.ry });
+    }
     this.world.sortableChildren = true;
-    for (const o of [this.house, ...this.trees]) {
-      o.zIndex = o.y;
+    for (const o of [this.house, ...this.trees, ...this.props]) {
+      if (o.zIndex !== -1000) o.zIndex = o.y;
       this.world.addChild(o);
     }
     this.island.addChild(this.world);
@@ -294,8 +305,9 @@ export class Stage {
     const limit = this.budget.maxActors;
     const ctx = { night: isNight, others: this.actors, overlay: this.overlay, toScreen: (x: number, y: number) => this.toScreen(x, y), scale: this.island.scale.x, screenW: W };
     this.actors.forEach((a, i) => {
-      a.view.visible = i < limit;
+      a.culled = i >= limit;
       if (i < limit) a.update(dt, ctx);
+      else a.view.visible = false;
     });
     // soft camera follow of the controlled character (pauses 3s after manual pan)
     const fa = this.cam.followId && this.actors.find((a) => a.rec.id === this.cam.followId);
@@ -308,7 +320,7 @@ export class Stage {
     }
 
     const lit = Math.max(0, Math.min(1, (g.ambientAlpha - 0.2) * 3));
-    (this.house as any).windows.alpha = lit;
+    (this.house as any).windows.alpha = lit * (this.homeCount > 0 ? 1 : 0.35);
 
     const amb = this.budget.ambient && !this.reduced;
     if (amb) {
@@ -323,6 +335,7 @@ export class Stage {
       this.trees.forEach((t, i) => {
         (t as any).crown.skew.x = Math.sin(this.t * 1.3 + i * 1.7) * 0.025 * wind;
       });
+      for (const p of this.props) p.anim?.(this.t);
     }
     for (const p of this.particles) {
       p.s.x += p.vx * dt;

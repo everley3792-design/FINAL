@@ -1,0 +1,115 @@
+/**
+ * Autonomous action table. Pure data: what an action needs, where it happens,
+ * what it restores, how it looks and how the journal narrates it. The brain
+ * scores these; the sim executes them through generic actor commands.
+ *
+ * Narration placeholders: {a} = actor, {b} = partner, {p} = place.
+ */
+import type { Body, Face } from '../render/rig';
+import type { SpotId } from '../world/spots';
+import type { Need } from './life';
+
+export interface WorldView {
+  hour: number;
+  weather: string;
+  season: string;
+  night: boolean;
+}
+
+export type Social = 'chat' | 'play' | 'care' | 'share' | 'makeup';
+
+export interface ActionDef {
+  id: string;
+  label: string;
+  /** spot id, 'wander' (random spot), 'here' (in place) or 'partner' */
+  at: SpotId | 'wander' | 'here' | 'partner';
+  body: Body;
+  face?: Face;
+  /** on-screen duration range (real seconds) for visible actions */
+  secs: [number, number];
+  /** total need change when completed */
+  gain: Partial<Record<Need, number>>;
+  /** tags: trait `likes`, growth counters, dims */
+  tags: string[];
+  /** goes inside the house; ends by game time (`until`) or secs */
+  hide?: boolean;
+  /** hidden action lasting until this game hour (sleep) */
+  untilHour?: (wake: number) => number;
+  social?: Social;
+  when?: (w: WorldView) => boolean;
+  emotes?: string[];
+  narr: string[];
+  sfx?: string[];
+  /** memory importance when it becomes a memory */
+  importance?: number;
+}
+
+const dry = (w: WorldView) => w.weather !== 'rain' && w.weather !== 'storm' && w.weather !== 'snow';
+const day = (w: WorldView) => w.hour >= 6 && w.hour < 19;
+
+export const ACTIONS: ActionDef[] = [
+  // ---- food
+  { id: 'eat_home', label: '回家吃飯', at: 'door', body: 'idle', hide: true, secs: [14, 22], gain: { hunger: 0.65, comfort: 0.1 }, tags: ['eat', 'home'],
+    narr: ['{a}回家煮了一碗熱呼呼的湯麵。', '{a}在家裡吃了頓飽飽的飯。', '屋子裡傳出鍋鏟的聲音，{a}在做飯。'], sfx: ['咕嘟咕嘟', '滋滋——', '呼嚕呼嚕'] },
+  { id: 'picnic', label: '野餐', at: 'picnic', body: 'eat', secs: [16, 26], gain: { hunger: 0.45, fun: 0.15, comfort: 0.1 }, tags: ['eat', 'nature'], when: (w) => dry(w) && day(w),
+    emotes: ['🍙', '🍎', '😋'], narr: ['{a}在野餐墊上吃著飯糰，吹著海風。', '{a}一個人野餐，看起來很滿足。'], sfx: ['咔滋咔滋', '啊姆'] },
+  { id: 'forage', label: '摘果子', at: 'fruit', body: 'busy', secs: [8, 14], gain: { hunger: 0.25, curiosity: 0.12 }, tags: ['forage', 'nature'], when: (w) => w.season !== 'winter' && dry(w),
+    emotes: ['🍐', '✨'], narr: ['{a}從果樹上摘了一顆熟透的果子。', '{a}踮起腳尖搆果子，搆了好久終於摘到。'], sfx: ['啪', '喀'] },
+  // ---- rest
+  { id: 'sleep_home', label: '回家睡覺', at: 'door', body: 'idle', hide: true, secs: [60, 60], gain: { energy: 1, comfort: 0.2 }, tags: ['rest', 'home'],
+    untilHour: (wake) => wake, narr: ['{a}回家睡覺了，晚安。', '{a}打著哈欠鑽進被窩。'], sfx: ['呼——', '咕……'] },
+  { id: 'nap', label: '打個盹', at: 'wander', body: 'sleep', secs: [25, 45], gain: { energy: 0.35, comfort: 0.1 }, tags: ['rest'], when: (w) => dry(w) && !w.night,
+    narr: ['{a}在草地上睡著了，肚子一起一伏。', '{a}找了個曬得到太陽的地方打盹。'], sfx: ['呼嚕', 'zzZ'] },
+  { id: 'bench', label: '坐長椅', at: 'bench', body: 'sit', secs: [14, 26], gain: { comfort: 0.4, energy: 0.12 }, tags: ['rest'],
+    emotes: ['🍃', '☁️'], narr: ['{a}坐在長椅上晃著腳。', '{a}在長椅上休息，什麼也不想。'] },
+  { id: 'read', label: '看書', at: 'bench', body: 'gaze', secs: [18, 30], gain: { curiosity: 0.3, fun: 0.15, solitude: 0.1 }, tags: ['solo', 'work'], when: (w) => !w.night,
+    emotes: ['📖', '💭'], narr: ['{a}在長椅上看書，翻頁的聲音沙沙的。', '{a}讀到一段很喜歡的句子，嘴角揚了起來。'], sfx: ['沙沙'] },
+  // ---- hygiene / home
+  { id: 'bath', label: '洗澡', at: 'door', body: 'idle', hide: true, secs: [12, 18], gain: { hygiene: 0.85, comfort: 0.15 }, tags: ['tidy', 'home'],
+    narr: ['{a}洗了個香香的泡泡澡。', '屋裡傳出哼歌聲，{a}在洗澡。'], sfx: ['嘩啦嘩啦', '啪嗒啪嗒'] },
+  { id: 'tidy', label: '整理家裡', at: 'door', body: 'idle', hide: true, secs: [14, 20], gain: { comfort: 0.25, fun: -0.05 }, tags: ['tidy', 'home', 'work'],
+    narr: ['{a}把家裡整理得一塵不染。', '{a}一邊碎碎念一邊打掃。'], sfx: ['刷刷', '叩叩'] },
+  // ---- nature / play
+  { id: 'garden', label: '照顧花圃', at: 'flowerbed', body: 'busy', secs: [14, 24], gain: { fun: 0.25, curiosity: 0.1, hygiene: -0.1, solitude: 0.1 }, tags: ['garden', 'nature', 'work'], when: (w) => !w.night && w.weather !== 'storm',
+    emotes: ['🌱', '🌷', '💧'], narr: ['{a}幫花圃澆了水，花好像抬起了頭。', '{a}蹲在花圃邊拔雜草。', '{a}對著花小聲說話。'], sfx: ['沙沙', '嘩——'] },
+  { id: 'pond', label: '池塘玩水', at: 'pond', body: 'busy', secs: [10, 18], gain: { fun: 0.4, hygiene: -0.15 }, tags: ['play', 'nature'], when: (w) => dry(w) && day(w) && w.season !== 'winter',
+    emotes: ['💦', '🐟', '😆'], narr: ['{a}在池塘邊潑水，弄得全身濕答答。', '{a}看到小魚游過，伸手想抓。'], sfx: ['噗通', '啪嗒啪嗒'] },
+  { id: 'watch_pond', label: '看魚', at: 'pond', body: 'sit', secs: [14, 24], gain: { comfort: 0.2, fun: 0.15, solitude: 0.15 }, tags: ['gaze', 'solo', 'nature'],
+    emotes: ['🐟', '…'], narr: ['{a}坐在池塘邊看魚看到出神。'] },
+  { id: 'seaview', label: '看海', at: 'lookout', body: 'gaze', secs: [14, 24], gain: { comfort: 0.2, curiosity: 0.15, solitude: 0.15 }, tags: ['gaze', 'solo'], when: (w) => !w.night,
+    emotes: ['🌊', '⛵'], narr: ['{a}用望遠鏡看著遠方的船。', '{a}望著海平線發呆。'] },
+  { id: 'stargaze', label: '看星星', at: 'lookout', body: 'gaze', secs: [20, 34], gain: { fun: 0.3, curiosity: 0.2, solitude: 0.2 }, tags: ['stars', 'gaze', 'night', 'solo'],
+    when: (w) => w.night && (w.weather === 'clear' || w.weather === 'wind'), emotes: ['⭐', '🌙', '✨'],
+    narr: ['{a}在望遠鏡前數星星，數到一半忘了數到哪。', '{a}看到一顆流星，趕快許了願。'], importance: 0.3 },
+  { id: 'explore', label: '到處探險', at: 'wander', body: 'busy', secs: [6, 10], gain: { curiosity: 0.4, fun: 0.1, energy: -0.05 }, tags: ['explore', 'nature'],
+    emotes: ['❓', '👀', '🐞'], narr: ['{a}在島上的角落發現了一顆亮晶晶的石頭。', '{a}追著一隻蝴蝶跑了半個島。', '{a}趴在地上觀察螞蟻搬家。'] },
+  { id: 'rain_play', label: '踩水窪', at: 'wander', body: 'hop', secs: [6, 9], gain: { fun: 0.45, hygiene: -0.2 }, tags: ['rain', 'play'], when: (w) => w.weather === 'rain',
+    emotes: ['☔', '💦'], narr: ['{a}在雨裡踩水窪，一點都不想躲雨。'], sfx: ['啪嗒！', '噗啾'] },
+  { id: 'snow_play', label: '玩雪', at: 'wander', body: 'busy', secs: [10, 16], gain: { fun: 0.4, comfort: -0.1 }, tags: ['play'], when: (w) => w.weather === 'snow',
+    emotes: ['⛄', '❄️'], narr: ['{a}堆了一個歪歪的小雪人。'], sfx: ['沙沙'] },
+  { id: 'stretch', label: '做伸展', at: 'here', body: 'hop', secs: [4, 6], gain: { comfort: 0.15, energy: 0.05 }, tags: ['exercise'], when: (w) => w.hour >= 5 && w.hour < 11,
+    emotes: ['💪', '☀️'], narr: ['{a}在晨光裡做伸展操。'] },
+  { id: 'daydream', label: '發呆', at: 'here', body: 'gaze', secs: [8, 16], gain: { solitude: 0.25, fun: 0.08, curiosity: 0.05 }, tags: ['gaze', 'solo'],
+    emotes: ['💭', '☁️', '🌈'], narr: ['{a}抬頭看雲，覺得那朵雲很像鯛魚燒。', '{a}發呆了好久，不知道在想什麼。'] },
+  { id: 'hum', label: '哼歌', at: 'here', body: 'wave', secs: [3, 5], gain: { fun: 0.15 }, tags: ['perform'],
+    emotes: ['🎵', '🎶'], narr: ['{a}一邊走一邊哼著自己編的歌。'] },
+  // ---- social (partner)
+  { id: 'chat', label: '聊天', at: 'partner', body: 'idle', secs: [9, 15], gain: { social: 0.45, fun: 0.1 }, tags: ['social'], social: 'chat',
+    emotes: ['💬', '😄', '❓', '🍰', '🌸', '😂'],
+    narr: ['{a}和{b}聊了好久，從早餐聊到星座。', '{a}跟{b}分享了今天發現的事。', '{a}和{b}聊到一半一起笑了出來。'], sfx: ['嘰嘰喳喳'] },
+  { id: 'play_tag', label: '玩鬼抓人', at: 'partner', body: 'hop', secs: [7, 11], gain: { fun: 0.45, social: 0.3, energy: -0.08 }, tags: ['play', 'social', 'together'], social: 'play', when: (w) => dry(w) && !w.night,
+    emotes: ['😆', '💨'], narr: ['{a}和{b}在草地上玩鬼抓人，笑聲傳遍全島。'], sfx: ['噠噠噠'] },
+  { id: 'care', label: '關心', at: 'partner', body: 'pet', secs: [7, 10], gain: { social: 0.3 }, tags: ['care', 'social'], social: 'care',
+    emotes: ['🩹', '🍵', '💗'], narr: ['{a}去看了{b}，還帶了一杯熱茶。', '{a}輕輕拍了拍{b}的背說「沒事的」。'], importance: 0.5 },
+  { id: 'share', label: '分享點心', at: 'partner', body: 'eat', secs: [8, 12], gain: { hunger: 0.2, social: 0.3 }, tags: ['share', 'social', 'eat'], social: 'share',
+    emotes: ['🍪', '🍡'], narr: ['{a}把最後一塊餅乾分給了{b}。'], importance: 0.3 },
+  { id: 'makeup', label: '和好', at: 'partner', body: 'idle', secs: [8, 12], gain: { social: 0.3, comfort: 0.2 }, tags: ['care', 'social'], social: 'makeup',
+    emotes: ['🙏', '🤝', '💦'], narr: ['{a}鼓起勇氣去跟{b}道歉，兩個人和好了。'], importance: 0.7 },
+];
+
+export const ACTION = new Map(ACTIONS.map((a) => [a.id, a]));
+
+/** Fill narration placeholders. */
+export function narrate(tpl: string, a: string, b = '', p = '') {
+  return tpl.split('{a}').join(a).split('{b}').join(b).split('{p}').join(p);
+}
