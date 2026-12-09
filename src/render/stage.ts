@@ -1,20 +1,45 @@
 /**
  * World stage — the ONE render loop. Owns every per-frame visual write.
  * Simulation and UI never touch the canvas; they change data, and this loop
- * reads it. Static layers are built once; per frame only ambient motion,
- * light grading (lerped) and particles update.
+ * reads it.
+ *
+ * Two places, each its own world plane:
+ *   out  — the home island (sky → far sea/hills → ground → depth-sorted world)
+ *   home — the cottage interior (room backdrop → depth-sorted world)
+ * Only the plane being viewed is drawn. Characters live in their place's plane
+ * and are re-parented when they go through the door.
+ *
+ * Camera: centre (x, y) + zoom z in world units, on top of a fit scale
+ * s0 = min(W/1000, H/1300). Modes:
+ *   follow   — keeps one character centred, and follows them indoors/outdoors
+ *   free     — the player pans/zooms; nothing moves the camera
+ *   overview — the whole place in one view
+ *   auto     — a gentle "director" that cuts between characters
  */
-import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js';
+import { Application, Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js';
 import type { GameClock, Weather } from '../core/clock';
 import type { RenderBudget } from '../core/quality';
 import { gradeAt, lerpColor, type Grade } from './palette';
 import { cloudTex, dotTex, glowTex, rampTex, streakTex } from './textures';
-import { buildHouse, buildIsland, buildProp, buildTree, ISLAND } from './island';
-import { SPOTS } from '../world/spots';
+import { buildInterior, buildOutdoor, type Interior, type Outdoor, type SceneItem } from './scene';
 import { hash01 } from '../core/clock';
-import { Actor, OBSTACLES } from '../world/actor';
+import { Actor } from '../world/actor';
+import { OBSTACLES, persp, X, Y, type Place } from '../world/space';
 
 interface Particle { s: Sprite; vx: number; vy: number }
+export type CamMode = 'follow' | 'free' | 'overview' | 'auto';
+
+const ZOOM: Record<Place, [number, number]> = { out: [0.45, 2.6], home: [0.9, 2.4] };
+const CLAMP: Record<Place, { l: number; r: number; t: number; b: number }> = {
+  out: { l: X(-1.05), r: X(2.05), t: 0, b: Y(1.32) },
+  home: { l: 0, r: 1000, t: 480, b: 1800 },
+};
+const OVERVIEW: Record<Place, { x: number; y: number; z: number }> = {
+  out: { x: X(0.5), y: Y(0.84), z: 0.62 },
+  home: { x: 500, y: 1330, z: 0.95 },
+};
+
+interface Plane { root: Container; world: Container; items: SceneItem[] }
 
 export class Stage {
   app = new Application();
@@ -25,17 +50,13 @@ export class Stage {
   private moon!: Sprite;
   private stars = new Container();
   private clouds: { s: Sprite; v: number }[] = [];
-  private sea!: Sprite;
-  private waves: Graphics[] = [];
-  /** Depth-sorted world layer (props + characters). */
-  world = new Container();
-  private island = new Container();
-  private trees: Container[] = [];
-  private house!: Container;
-  private props: (Container & { anim?: (t: number) => void })[] = [];
+  private planes!: Record<Place, Plane>;
+  outdoor!: Outdoor;
+  private interior!: Interior;
   /** someone is home (house windows glow at night) */
   homeCount = 0;
   private ambient!: Sprite;
+  private curtain!: Sprite;
   private fx = new Container();
   /** Screen-space overlay (speech bubbles, markers): not zoomed, not tinted. */
   overlay = new Container();
@@ -46,9 +67,18 @@ export class Stage {
   private t = 0;
   private reduced = false;
   actors: Actor[] = [];
-  /** Camera: zoom over the fit scale, pan in screen px. */
-  cam = { zoom: 1.6, px: 0, py: 0, fit: 1, followId: null as string | null, userAt: 0 };
+  /** place currently on screen */
+  viewPlace: Place = 'out';
+  private pendingView: Place | null = null;
+  /** camera (world units); target values are eased towards */
+  cam = { mode: 'follow' as CamMode, x: X(0.5), y: Y(0.85), z: 1.4, tx: X(0.5), ty: Y(0.85), tz: 1.4, followId: null as string | null, userAt: 0, autoAt: 0, autoId: null as string | null };
+  /** remembered zoom per place, so going in/out restores the framing */
+  private zoomOf: Record<Place, number> = { out: 1.4, home: 1.25 };
+  /** texture px per world unit at the zoom we keep crisp (for rigs) */
+  texPx = 1;
   onTick?: (dt: number) => void;
+  /** UI hook: view place or camera mode changed */
+  onView?: (place: Place, mode: CamMode) => void;
 
   constructor(private clock: GameClock) {}
 
@@ -63,7 +93,7 @@ export class Stage {
       powerPreference: 'low-power',
     });
     host.appendChild(this.app.canvas);
-    this.build();
+    await this.build();
     this.applyBudget(budget);
     this.app.ticker.add((tk) => this.frame(tk.deltaMS / 1000));
     window.addEventListener('resize', () => this.layout());
@@ -71,6 +101,7 @@ export class Stage {
       document.hidden ? this.app.ticker.stop() : this.app.ticker.start();
     });
     this.layout();
+    this.snap();
   }
 
   setReducedMotion(r: boolean) {
@@ -88,22 +119,24 @@ export class Stage {
     this.setWeather(this.weather, true);
   }
 
-  private build() {
+  private get s0() {
+    return Math.min(this.app.screen.width / 1000, this.app.screen.height / 1300);
+  }
+
+  private async build() {
     const W = Texture.WHITE;
     this.skyTop = new Sprite(W);
     this.skyBottom = new Sprite(rampTex());
     this.sky.addChild(this.skyTop, this.skyBottom);
-
     for (let i = 0; i < 40; i++) {
       const s = new Sprite(dotTex());
       s.anchor.set(0.5);
       s.scale.set(0.25 + hash01(i * 7) * 0.35);
       (s as any).fx = hash01(i * 3);
-      (s as any).fy = hash01(i * 5) * 0.55;
+      (s as any).fy = hash01(i * 5) * 0.4;
       this.stars.addChild(s);
     }
     this.sky.addChild(this.stars);
-
     this.sun = new Sprite(glowTex());
     this.sun.anchor.set(0.5);
     this.sun.tint = 0xfff1c9;
@@ -111,7 +144,6 @@ export class Stage {
     this.moon.anchor.set(0.5);
     this.moon.tint = 0xe6ecff;
     this.sky.addChild(this.sun, this.moon);
-
     for (let i = 0; i < 5; i++) {
       const s = new Sprite(cloudTex(i));
       s.anchor.set(0.5);
@@ -120,118 +152,221 @@ export class Stage {
       this.sky.addChild(s);
     }
 
-    this.sea = new Sprite(W);
-    for (let i = 0; i < 6; i++) {
-      const g = new Graphics();
-      for (let k = 0; k < 8; k++) g.moveTo(k * 90, 0).quadraticCurveTo(k * 90 + 22, -4, k * 90 + 44, 0);
-      g.stroke({ color: 0xffffff, width: 2.5, alpha: 0.5 });
-      this.waves.push(g);
-    }
-
-    this.island.addChild(buildIsland());
-    this.house = buildHouse(1);
-    this.house.position.set(-60, -40);
-    const spots: [number, number, 'pine' | 'round', number][] = [
-      [-230, -30, 'pine', 1.05], [-180, 40, 'round', 0.9], [190, -50, 'pine', 0.95],
-      [240, 20, 'round', 1], [120, -95, 'round', 0.8], [-110, -100, 'pine', 0.8],
-    ];
-    for (const [x, y, k, s] of spots) {
-      const t = buildTree(k, s, x);
-      t.position.set(x, y);
-      this.trees.push(t);
-    }
+    // texture resolution: fit scale × the zoom we want to stay crisp at × dpr
+    const zq = this.budget.resolution >= 1 ? 2.2 : this.budget.resolution >= 0.85 ? 1.6 : 1.1;
+    const px = this.s0 * zq * Math.min(2, window.devicePixelRatio || 1);
+    this.texPx = px;
     OBSTACLES.length = 0;
-    OBSTACLES.push({ x: -60, y: -46, rx: 58, ry: 20 });
-    for (const t of this.trees) OBSTACLES.push({ x: t.x, y: t.y, rx: 12, ry: 6 });
-    for (const sp of SPOTS) {
-      if (sp.id === 'door' || sp.id === 'fruit') continue;
-      const p = buildProp(sp.id);
-      p.position.set(sp.x, sp.y);
-      this.props.push(p);
-      if (sp.block) OBSTACLES.push({ x: sp.x, y: sp.y + (sp.block.dy ?? 0), rx: sp.block.rx, ry: sp.block.ry });
-    }
-    this.world.sortableChildren = true;
-    for (const o of [this.house, ...this.trees, ...this.props]) {
-      if (o.zIndex !== -1000) o.zIndex = o.y;
-      this.world.addChild(o);
-    }
-    this.island.addChild(this.world);
+    const [out, home] = await Promise.all([buildOutdoor(px), buildInterior(px)]);
+    this.outdoor = out;
+    this.interior = home;
+
+    const mk = (items: SceneItem[]): Plane => {
+      const root = new Container();
+      const world = new Container();
+      world.sortableChildren = true;
+      for (const it of items) world.addChild(it);
+      return { root, world, items };
+    };
+    const po = mk(out.items);
+    po.root.addChild(out.far, this.bake(out.ground, px), out.live, po.world);
+    const ph = mk(home.items);
+    // warm dark surround so zooming out inside never shows the sky
+    const surround = new Graphics().rect(-2000, -1000, 5000, 5000).fill(0x3a2c22);
+    ph.root.addChild(surround, home.bg, ph.world);
+    this.planes = { out: po, home: ph };
+    ph.root.visible = false;
 
     this.ambient = new Sprite(W);
     this.ambient.blendMode = 'multiply';
+    this.curtain = new Sprite(W);
+    this.curtain.tint = 0x2a211a;
+    this.curtain.alpha = 0;
+    this.app.stage.addChild(this.sky, po.root, ph.root, this.ambient, this.fx, this.overlay, this.curtain);
+  }
 
-    const stage = this.app.stage;
-    stage.addChild(this.sky, this.sea, ...this.waves, this.island, this.ambient, this.fx, this.overlay);
+  /**
+   * Static ground art (land, ~150 tufts, ~200 flowers, stones, lilies) is
+   * rendered once into a few tile textures: hundreds of display objects
+   * become six sprites.
+   */
+  private bake(src: Container, px: number): Container {
+    const b = src.getLocalBounds();
+    const TW = 1000, TH = 900, res = Math.min(px * 1.15, 2);
+    const out = new Container();
+    for (let y = Math.floor(b.minY); y < b.maxY; y += TH) {
+      for (let x = Math.floor(b.minX); x < b.maxX; x += TW) {
+        const w = Math.min(TW, Math.ceil(b.maxX - x)), h = Math.min(TH, Math.ceil(b.maxY - y));
+        const tex = this.app.renderer.generateTexture({ target: src, frame: new Rectangle(x, y, w, h), resolution: res, antialias: true });
+        const sp = new Sprite(tex);
+        sp.position.set(x, y);
+        out.addChild(sp);
+      }
+    }
+    src.destroy({ children: true, texture: false });
+    return out;
   }
 
   private layout() {
+    if (!this.planes) return;
     const w = this.app.screen.width, h = this.app.screen.height;
     this.skyTop.width = w;
     this.skyTop.height = h;
     this.skyBottom.width = w;
     this.skyBottom.height = h * 0.62;
-    const horizon = h * 0.4;
-    this.sea.position.set(0, horizon);
-    this.sea.width = w;
-    this.sea.height = h - horizon;
-    this.waves.forEach((g, i) => g.position.set(-90 + (i % 2) * 45, horizon + 20 + i * ((h - horizon) / 6)));
-    this.cam.fit = Math.min(1.25, (w * 0.94) / (ISLAND.rx * 2.14));
-    this.applyCamera();
-    this.ambient.width = w;
-    this.ambient.height = h;
-    this.clouds.forEach((c, i) => c.s.position.set(hash01(i * 19) * w, h * (0.07 + hash01(i * 23) * 0.22)));
+    for (const s of [this.ambient, this.curtain]) { s.width = w; s.height = h; }
+    this.clouds.forEach((c, i) => c.s.position.set(hash01(i * 19) * w, h * (0.05 + hash01(i * 23) * 0.16)));
     this.stars.children.forEach((s: any) => s.position.set(s.fx * w, s.fy * h));
+    this.applyCamera();
   }
 
-  /** Island-local base anchor (where the island centre sits at zoom 1, pan 0). */
-  private anchor() {
-    const w = this.app.screen.width, h = this.app.screen.height;
-    return { x: w / 2, y: Math.max(h * 0.4 + ISLAND.ry * this.cam.fit * 1.1, h * 0.56) };
+  // ------------------------------------------------------------ camera
+
+  private clampCam(place: Place, x: number, y: number, z: number) {
+    const [z0, z1] = ZOOM[place];
+    z = Math.max(z0, Math.min(z1, z));
+    const s = this.s0 * z, W = this.app.screen.width, H = this.app.screen.height;
+    const c = CLAMP[place];
+    const hw = W / 2 / s, hh = H / 2 / s;
+    const fit = (v: number, lo: number, hi: number) => (hi - lo < 0 ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
+    return { x: fit(x, c.l + hw, c.r - hw), y: fit(y, c.t + hh, c.b - hh), z };
   }
 
   applyCamera() {
-    const c = this.cam, a = this.anchor();
-    c.zoom = Math.max(1, Math.min(3, c.zoom));
-    const s = c.fit * c.zoom;
-    // clamp pan so the island can't be thrown off-screen
-    const maxX = ISLAND.rx * s * 0.9, maxY = ISLAND.ry * s * 1.2;
-    c.px = Math.max(-maxX, Math.min(maxX, c.px));
-    c.py = Math.max(-maxY, Math.min(maxY, c.py));
-    this.island.scale.set(s);
-    this.island.position.set(a.x + c.px, a.y + c.py);
+    if (!this.planes) return;
+    const c = this.cam, p = this.clampCam(this.viewPlace, c.x, c.y, c.z);
+    c.x = p.x; c.y = p.y; c.z = p.z;
+    const s = this.s0 * c.z, W = this.app.screen.width, H = this.app.screen.height;
+    const root = this.planes[this.viewPlace].root;
+    root.scale.set(s);
+    root.position.set(W / 2 - c.x * s, H / 2 - c.y * s);
+    if (this.viewPlace === 'out') {
+      // the far layer (sea + hills) drifts a little slower than the ground: depth
+      const k = 0.18;
+      this.outdoor.far.position.set((c.x - X(0.5)) * k, (c.y - Y(0.85)) * k * 0.5);
+    }
+  }
+
+  /** jump to the target with no easing */
+  private snap() {
+    this.updateTarget(0);
+    const c = this.cam;
+    c.x = c.tx; c.y = c.ty; c.z = c.tz;
+    this.applyCamera();
+  }
+
+  setCamMode(mode: CamMode, followId?: string | null) {
+    const c = this.cam;
+    c.mode = mode;
+    if (followId !== undefined) c.followId = followId;
+    if (mode === 'follow' && !c.followId) c.followId = this.actors[0]?.rec.id ?? null;
+    if (mode === 'overview') { const o = OVERVIEW[this.viewPlace]; c.tx = o.x; c.ty = o.y; c.tz = o.z; }
+    if (mode === 'auto') c.autoAt = 0;
+    if (mode === 'follow' || mode === 'auto') c.tz = this.zoomOf[this.viewPlace];
+    this.onView?.(this.viewPlace, mode);
+  }
+
+  /** Switch the visible place (fades through a curtain). */
+  setView(place: Place) {
+    if (place === this.viewPlace && !this.pendingView) return;
+    this.pendingView = place;
+  }
+
+  private swapView(place: Place) {
+    this.zoomOf[this.viewPlace] = this.cam.mode === 'overview' ? this.zoomOf[this.viewPlace] : this.cam.z;
+    this.planes[this.viewPlace].root.visible = false;
+    this.viewPlace = place;
+    this.planes[place].root.visible = true;
+    const c = this.cam;
+    if (c.mode === 'free') {
+      // free camera: start from the door on the new side
+      const d = place === 'home' ? { x: 380, y: 1300 } : { x: X(0.3), y: Y(0.7) };
+      c.tx = c.x = d.x; c.ty = c.y = d.y;
+    }
+    c.z = c.tz = this.zoomOf[place];
+    if (c.mode === 'overview') { const o = OVERVIEW[place]; c.tx = o.x; c.ty = o.y; c.tz = o.z; }
+    this.fx.visible = place === 'out';
+    this.snap();
+    this.onView?.(place, c.mode);
   }
 
   pan(dx: number, dy: number) {
-    this.cam.px += dx;
-    this.cam.py += dy;
-    this.cam.userAt = performance.now();
+    const c = this.cam, s = this.s0 * c.z;
+    if (c.mode !== 'free') { c.mode = 'free'; this.onView?.(this.viewPlace, 'free'); }
+    c.x -= dx / s; c.y -= dy / s;
+    const p = this.clampCam(this.viewPlace, c.x, c.y, c.z);
+    c.tx = c.x = p.x; c.ty = c.y = p.y;
+    c.userAt = performance.now();
     this.applyCamera();
   }
 
   zoomAt(f: number, sx: number, sy: number) {
-    const before = this.toIsland(sx, sy);
-    this.cam.zoom *= f;
-    this.applyCamera();
-    const after = this.toScreen(before.x, before.y);
-    this.cam.px += sx - after.x;
-    this.cam.py += sy - after.y;
-    this.cam.userAt = performance.now();
+    const c = this.cam;
+    const before = this.toWorld(sx, sy);
+    c.z *= f;
+    const p = this.clampCam(this.viewPlace, c.x, c.y, c.z);
+    c.z = c.tz = p.z;
+    if (c.mode === 'free' || c.mode === 'overview') {
+      // keep the point under the fingers fixed
+      const s = this.s0 * c.z, W = this.app.screen.width, H = this.app.screen.height;
+      c.x = before.x - (sx - W / 2) / s;
+      c.y = before.y - (sy - H / 2) / s;
+      c.tx = c.x; c.ty = c.y;
+      if (c.mode === 'overview') { c.mode = 'free'; this.onView?.(this.viewPlace, 'free'); }
+    } else this.zoomOf[this.viewPlace] = c.z;
+    c.userAt = performance.now();
     this.applyCamera();
   }
 
-  toIsland(sx: number, sy: number) {
-    const s = this.island.scale.x;
-    return { x: (sx - this.island.x) / s, y: (sy - this.island.y) / s };
+  toWorld(sx: number, sy: number) {
+    const r = this.planes[this.viewPlace].root, s = r.scale.x;
+    return { x: (sx - r.x) / s, y: (sy - r.y) / s };
   }
 
   toScreen(x: number, y: number) {
-    const s = this.island.scale.x;
-    return { x: this.island.x + x * s, y: this.island.y + y * s };
+    const r = this.planes[this.viewPlace].root, s = r.scale.x;
+    return { x: r.x + x * s, y: r.y + y * s };
   }
+
+  private target(): Actor | null {
+    const c = this.cam;
+    const id = c.mode === 'follow' ? c.followId : c.mode === 'auto' ? c.autoId : null;
+    return id ? this.actors.find((a) => a.rec.id === id) ?? null : null;
+  }
+
+  private updateTarget(dt: number) {
+    const c = this.cam;
+    if (c.mode === 'auto') {
+      c.autoAt -= dt;
+      const sp = Actor.speaking;
+      if (sp && sp.rec.id !== c.autoId && c.autoAt < 7) { c.autoId = sp.rec.id; c.autoAt = 9; }
+      if (c.autoAt <= 0 && this.actors.length) {
+        // cut to someone else; outdoors a bit more often (more to see)
+        const pool = this.actors.filter((a) => a.rec.id !== c.autoId);
+        const from = pool.length ? pool : this.actors;
+        const w = from.map((a) => (a.place === 'out' ? 2 : 1) * (a.body === 'sleep' ? 0.4 : 1));
+        let r = Math.random() * w.reduce((s, v) => s + v, 0), i = 0;
+        while (i < w.length - 1 && (r -= w[i]) > 0) i++;
+        c.autoId = from[i].rec.id;
+        c.autoAt = 10 + Math.random() * 6;
+      }
+    }
+    const a = this.target();
+    if (a) {
+      if (a.place !== this.viewPlace && !this.pendingView) this.setView(a.place);
+      if (a.place === this.viewPlace) {
+        c.tx = a.x;
+        c.ty = a.y - 110 * persp(a.y, a.place) * (a.rec.scale || 1);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ actors / picking
 
   addActor(a: Actor) {
     this.actors.push(a);
-    this.world.addChild(a.view);
+    this.planes[a.place].world.addChild(a.view);
+    a.onPlace = (x) => this.planes[x.place].world.addChild(x.view);
   }
 
   removeActor(a: Actor) {
@@ -240,16 +375,22 @@ export class Stage {
   }
 
   pickActor(sx: number, sy: number): Actor | null {
-    const p = this.toIsland(sx, sy);
-    // Among overlapping hits prefer the one nearest the finger, with a small bias to the front-most.
+    const p = this.toWorld(sx, sy);
     let best: Actor | null = null, bestScore = -Infinity;
     for (const a of this.actors) {
-      if (!a.view.visible || !a.hitTest(p.x, p.y)) continue;
-      const cy = a.y + a.rig.hit.cy * (a.rec.scale || 1);
+      if (a.place !== this.viewPlace || !a.view.visible || !a.hitTest(p.x, p.y)) continue;
+      const cy = a.y + a.rig.hit.cy * a.view.scale.y;
       const score = -Math.hypot(p.x - a.x, (p.y - cy) * 0.8) + a.y * 0.15;
       if (score > bestScore) { bestScore = score; best = a; }
     }
     return best;
+  }
+
+  /** Did a tap land on the cottage (outdoors)? */
+  hitHouse(sx: number, sy: number): boolean {
+    if (this.viewPlace !== 'out') return false;
+    const p = this.toWorld(sx, sy), r = this.outdoor.houseRect;
+    return p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h;
   }
 
   setWeather(w: Weather, force = false) {
@@ -274,75 +415,81 @@ export class Stage {
     }
   }
 
+  // ------------------------------------------------------------ frame
+
   private frame(dt: number) {
     dt = Math.min(dt, 0.1);
     this.t += dt;
     const W = this.app.screen.width, H = this.app.screen.height;
     const hour = this.clock.hour();
     const target = gradeAt(hour, this.clock.weather());
-    // Ease towards target so manual time jumps fade instead of popping.
-    const k = this.grade ? Math.min(1, dt * 3) : 1;
-    const g = (this.grade = this.grade ? blend(this.grade, target, k) : target);
+    const kg = this.grade ? Math.min(1, dt * 3) : 1;
+    const g = (this.grade = this.grade ? blend(this.grade, target, kg) : target);
+    const out = this.viewPlace === 'out';
+    this.sky.visible = out;
     this.skyTop.tint = g.skyTop;
     this.skyBottom.tint = g.skyBottom;
-    this.sea.tint = g.water;
-    this.ambient.tint = g.ambient;
-    this.ambient.alpha = g.ambientAlpha;
     this.stars.alpha = g.starAlpha;
-
-    // Sun/moon arc across the sky
-    const day = (hour - 6) / 13; // 0..1 across daylight
+    // indoors the night is lamp-lit: warm, not blue
+    this.ambient.tint = out ? g.ambient : lerpColor(g.ambient, 0xe9b98a, 0.65);
+    // indoors is lit by lamps: the outside light only partly reaches in
+    this.ambient.alpha = out ? g.ambientAlpha : g.ambientAlpha * 0.45;
+    const day = (hour - 6) / 13;
     this.sun.alpha = g.sunAlpha;
     this.sun.scale.set(1.5);
-    this.sun.position.set(W * (0.1 + 0.8 * day), H * (0.36 - Math.sin(Math.PI * Math.max(0, Math.min(1, day))) * 0.26));
-    const night = ((hour + 24 - 19) % 24) / 11;
+    this.sun.position.set(W * (0.1 + 0.8 * day), H * (0.2 - Math.sin(Math.PI * Math.max(0, Math.min(1, day))) * 0.14));
+    const nightT = ((hour + 24 - 19) % 24) / 11;
     this.moon.alpha = g.moonAlpha;
     this.moon.scale.set(0.9);
-    this.moon.position.set(W * (0.1 + 0.8 * night), H * (0.3 - Math.sin(Math.PI * Math.max(0, Math.min(1, night))) * 0.2));
+    this.moon.position.set(W * (0.1 + 0.8 * nightT), H * (0.18 - Math.sin(Math.PI * Math.max(0, Math.min(1, nightT))) * 0.12));
 
     this.onTick?.(dt);
     const isNight = hour < 6 || hour > 21;
+    const dusk = Math.max(0, Math.min(1, (g.ambientAlpha - 0.2) * 3));
     const limit = this.budget.maxActors;
-    const ctx = { night: isNight, others: this.actors, overlay: this.overlay, toScreen: (x: number, y: number) => this.toScreen(x, y), scale: this.island.scale.x, screenW: W };
+    const ctx = { night: isNight, others: this.actors, overlay: this.overlay, toScreen: (x: number, y: number) => this.toScreen(x, y), screenW: W, viewPlace: this.viewPlace };
     this.actors.forEach((a, i) => {
       a.culled = i >= limit;
-      if (i < limit) a.update(dt, ctx);
-      else a.view.visible = false;
+      a.update(dt, ctx);
+      a.view.visible = !a.culled;
     });
-    // soft camera follow of the controlled character (pauses 3s after manual pan)
-    const fa = this.cam.followId && this.actors.find((a) => a.rec.id === this.cam.followId);
-    if (fa && performance.now() - this.cam.userAt > 3000) {
-      const sp = this.toScreen(fa.x, fa.y - 40);
-      const k = Math.min(1, dt * 1.6);
-      this.cam.px += (W / 2 - sp.x) * k;
-      this.cam.py += (H * 0.55 - sp.y) * k;
-      this.applyCamera();
-    }
 
-    const lit = Math.max(0, Math.min(1, (g.ambientAlpha - 0.2) * 3));
-    (this.house as any).windows.alpha = lit * (this.homeCount > 0 ? 1 : 0.35);
+    // view switching through a short curtain fade
+    if (this.pendingView) {
+      this.curtain.alpha = Math.min(1, this.curtain.alpha + dt * 7);
+      if (this.curtain.alpha >= 1) { const p = this.pendingView; this.pendingView = null; this.swapView(p); }
+    } else if (this.curtain.alpha > 0) this.curtain.alpha = Math.max(0, this.curtain.alpha - dt * 5);
+
+    // camera easing
+    this.updateTarget(dt);
+    const c = this.cam;
+    if (c.mode !== 'free') {
+      const k = 1 - Math.exp(-dt * (c.mode === 'auto' ? 2.2 : 5));
+      c.x += (c.tx - c.x) * k;
+      c.y += (c.ty - c.y) * k;
+      c.z += (c.tz - c.z) * k;
+    }
+    this.applyCamera();
+
+    // lights
+    for (const w of this.outdoor.windows) w.alpha = dusk * (this.homeCount > 0 ? 1 : 0.3);
+    this.interior.lampGlow.alpha = 0.15 + dusk * 0.6;
+    this.interior.windowGlow.alpha = (1 - dusk) * 0.22;
+    this.interior.nightGlass.alpha = Math.min(1, dusk * 1.3);
 
     const amb = this.budget.ambient && !this.reduced;
     if (amb) {
-      for (const c of this.clouds) {
-        c.s.x += c.v * dt;
-        if (c.s.x > W + 140) c.s.x = -140;
-      }
-      this.waves.forEach((w, i) => {
-        w.x = -90 + (i % 2) * 45 + Math.sin(this.t * 0.5 + i) * 18;
-      });
-      const wind = this.weather === 'wind' || this.weather === 'storm' ? 2.2 : 1;
-      this.trees.forEach((t, i) => {
-        (t as any).crown.skew.x = Math.sin(this.t * 1.3 + i * 1.7) * 0.025 * wind;
-      });
-      for (const p of this.props) p.anim?.(this.t);
+      if (out) for (const cl of this.clouds) { cl.s.x += cl.v * dt; if (cl.s.x > W + 140) cl.s.x = -140; }
+      for (const it of this.planes[this.viewPlace].items) it.anim?.(this.t, dusk);
     }
-    for (const p of this.particles) {
-      p.s.x += p.vx * dt;
-      p.s.y += p.vy * dt;
-      if (this.weather === 'snow') p.s.x += Math.sin(this.t * 1.5 + p.s.y * 0.02) * 0.4;
-      if (p.s.y > H) { p.s.y = -20; p.s.x = Math.random() * (W + 100); }
-      if (p.s.x < -30) p.s.x = W + 20;
+    if (out) {
+      for (const p of this.particles) {
+        p.s.x += p.vx * dt;
+        p.s.y += p.vy * dt;
+        if (this.weather === 'snow') p.s.x += Math.sin(this.t * 1.5 + p.s.y * 0.02) * 0.4;
+        if (p.s.y > H) { p.s.y = -20; p.s.x = Math.random() * (W + 100); }
+        if (p.s.x < -30) p.s.x = W + 20;
+      }
     }
   }
 }

@@ -12,7 +12,7 @@ const page = await browser.newPage({ viewport: { width: 412, height: 900 }, hasT
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto('file://' + path.join(root, 'dist/index.html'));
-await page.waitForFunction(() => window.OCS?.stage?.actors?.length === 3);
+await page.waitForFunction(() => window.OCS?.ready);
 const ok = [];
 const check = (name, cond, info = '') => ok.push([name, !!cond, info]);
 
@@ -26,7 +26,7 @@ await page.evaluate(() => {
 const seen = new Set();
 const bodies = new Set();
 let hiddenSeen = false;
-for (let i = 0; i < 90; i++) {
+for (let i = 0; i < 140; i++) {
   await page.waitForTimeout(500);
   const s = await page.evaluate(() => window.OCS.stage.actors.map((a) => ({ act: window.OCS.sim.life(a.rec.id).act?.id, body: a.body, hidden: a.hidden })));
   for (const x of s) { if (x.act) seen.add(x.act); bodies.add(x.body); if (x.hidden) hiddenSeen = true; }
@@ -68,7 +68,7 @@ await page.screenshot({ path: path.join(out, 'p3-daily.png') });
 await page.evaluate(() => window.OCS.store.flush?.());
 await page.evaluate(async () => { const g = window.OCS; g.stage.actors.forEach((a) => a.persist()); await g.store.write(g.doc); });
 await page.reload();
-await page.waitForFunction(() => window.OCS?.stage?.actors?.length === 3);
+await page.waitForFunction(() => window.OCS?.ready);
 check('life persists', await page.evaluate(() => window.OCS.sim.doc.journal.length >= 2));
 
 for (const [n, p, info] of ok) console.log(`${p ? 'PASS' : 'FAIL'}  ${n}${info ? '  (' + info + ')' : ''}`);

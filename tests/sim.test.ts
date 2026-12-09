@@ -10,7 +10,7 @@ const agent = (id: string, traits: string[] = [], needs: Partial<Record<string, 
   const life = newCharLife(pers(id, traits), 0);
   for (const n of NEEDS) life.needs[n] = 0.8;
   Object.assign(life.needs, needs);
-  return { id, name: id, life, x: 0, y: 0, approachable: true, prefs: {} };
+  return { id, name: id, life, x: 0, y: 0, place: 'out' as const, approachable: true, prefs: {} };
 };
 const day: WorldView = { hour: 13, weather: 'clear', season: 'spring', night: false };
 const seq = (vals: number[]) => { let i = 0; return () => vals[i++ % vals.length]; };

@@ -5,6 +5,7 @@ import type { Weather, Season } from '../core/clock';
 import type { Settings } from '../core/save';
 import { DailyPanel } from './Daily';
 import { PieMenu } from './PieMenu';
+import { CamBar } from './CamBar';
 import { PalsPanel, StatusPanel, swatch } from './Pals';
 
 type Tab = 'home' | 'pals' | 'world' | 'create' | 'daily';
@@ -96,6 +97,7 @@ export function App() {
         ))}
       </nav>
 
+      {tab === 'home' && <CamBar />}
       <PieMenu />
       <Sheet open={!!statusId} title="夥伴狀態" onClose={() => (game.statusOf.value = null)}>
         {statusId && <StatusPanel id={statusId} />}

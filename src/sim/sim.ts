@@ -7,7 +7,8 @@ import type { GameClock } from '../core/clock';
 import type { CharacterRecord } from './character';
 import { Actor, randomSpot, walkable } from '../world/actor';
 import { SPOT } from '../world/spots';
-import { ACTION, narrate, type ActionDef, type WorldView } from './actions';
+import { ACTION, indoor, narrate, placeOf, type ActionDef, type WorldView } from './actions';
+import type { Place } from '../world/space';
 import { inBedTime, pick, prefsFromLikes, scoreAll, sleepWindow, type Agent, type Choice } from './brain';
 import {
   addMoodlet, clamp, dailyHealth, emotion, fadeMemories, growthCheck, newCharLife, NEEDS, pruneMoodlets, rel, remember, tickNeeds,
@@ -97,7 +98,7 @@ export class Sim {
     for (const a of actors) {
       const c = this.doc.chars[a.rec.id];
       if (!c) continue;
-      const crowd = a.hidden ? 0 : actors.filter((o) => o !== a && !o.hidden && Math.hypot(o.x - a.x, o.y - a.y) < 90).length;
+      const crowd = actors.filter((o) => o !== a && o.place === a.place && Math.hypot(o.x - a.x, o.y - a.y) < 240).length;
       const asleep = a.body === 'sleep' || c.act?.id === 'sleep_home';
       tickNeeds(c, dh, crowd, asleep);
       this.track(a, c, now);
@@ -119,7 +120,7 @@ export class Sim {
       // thought bubbles
       const left = (this.emoteIn.get(a.rec.id) ?? 4 + Math.random() * 6) - 1;
       this.emoteIn.set(a.rec.id, left);
-      if (left > 0 || a.hidden || a.body === 'sleep' || a.body === 'walk') continue;
+      if (left > 0 || a.body === 'sleep' || a.body === 'walk') continue;
       this.emoteIn.set(a.rec.id, 7 + Math.random() * 9);
       const def = c.act && ACTION.get(c.act.id);
       if (def?.emotes && this.runs.get(a.rec.id)?.doing) a.emote(this.runs.get(a.rec.id)?.outcome === 'argue' ? '💢' : def.emotes[Math.floor(Math.random() * def.emotes.length)]);
@@ -140,10 +141,10 @@ export class Sim {
       const c = this.doc.chars[a.rec.id];
       // Friends may interrupt a daydream, never a meal, a nap, a bath or a player's request.
       const d = c?.act ? ACTION.get(c.act.id) : undefined;
-      const interruptible = !d || (!d.social && !d.hide && !d.tags.includes('eat') && d.body !== 'sleep' && c.act?.by !== 'player');
+      const interruptible = !d || (!d.social && !indoor(d) && !d.tags.includes('eat') && d.body !== 'sleep' && c.act?.by !== 'player');
       return {
-        id: a.rec.id, name: a.rec.name, life: c, x: a.x, y: a.y,
-        approachable: !!c && !a.hidden && !a.culled && !a.controlled && a.body !== 'sleep' && interruptible,
+        id: a.rec.id, name: a.rec.name, life: c, x: a.x, y: a.y, place: a.place,
+        approachable: !!c && !a.culled && !a.controlled && a.body !== 'sleep' && interruptible,
         prefs: prefsFromLikes(a.rec.persona.likes, a.rec.persona.dislikes),
       };
     }).filter((g) => g.life);
@@ -166,8 +167,27 @@ export class Sim {
   }
 
   private stroll(a: Actor) {
-    const p = randomSpot();
+    // indoors with nothing to do: usually wander back outside
+    if (a.place === 'home' && Math.random() < 0.6) { this.goTo(a, 'out'); return; }
+    const p = randomSpot(a.place);
     a.command({ k: 'walk', x: p.x, y: p.y });
+  }
+
+  /** Commands that bring `a` to `place` (through the door if needed). */
+  private route(a: Actor, place: Place, tag?: string): Parameters<Actor['plan']>[0] {
+    if (a.place === place) return [];
+    const door = SPOT.get(a.place === 'home' ? 'idoor' : 'door')!.use[0];
+    return [{ k: 'walk', x: door.x, y: door.y, tag }, { k: a.place === 'home' ? 'exit' : 'enter', tag }];
+  }
+
+  /** Player sent a character to the other place (house tap / ground tap across the door). */
+  goTo(a: Actor, place: Place, p?: { x: number; y: number }) {
+    this.finish(a, false);
+    const cmds = this.route(a, place);
+    const q = p ?? randomSpot(place);
+    if (!p && place === 'home') { const sp = SPOT.get('table')!.use[0]; q.x = sp.x; q.y = sp.y + 60; }
+    cmds.push({ k: 'walk', x: q.x, y: q.y });
+    a.plan(cmds);
   }
 
   /** Player asked a character to do something (pie menu / status sheet). */
@@ -201,7 +221,7 @@ export class Sim {
       const side = a.x < p.x ? -1 : 1;
       x = p.x + side * 30;
       y = p.y + 2;
-      if (!walkable(x, y)) { x = p.x - side * 30; }
+      if (!walkable(x, y, p.place)) { x = p.x - side * 30; }
       pc.act = { id: def.id, phase: 'do', spot: 'partner', x: p.x, y: p.y, startAt: now, endAt: 0, partner: a.rec.id, by };
       this.runs.set(p.rec.id, { tag: 'resp:' + tag, started: now, doing: now, secs: secs + 20, resp: true });
       p.plan([{ k: 'act', body: def.social === 'play' ? 'hop' : 'idle', face: def.social === 'care' ? 'normal' : undefined, dur: secs + 20, lookAt: a.rec.id, tag: 'resp:' + tag }]);
@@ -210,24 +230,18 @@ export class Sim {
         { k: 'walk', x, y, tag },
         { k: 'act', body: def.body, dur: secs, lookAt: p.rec.id, tag },
       ]);
-    } else if (def.hide) {
-      const sp = SPOT.get('door')!.use[0];
-      x = sp.x; y = sp.y;
-      a.plan([
-        { k: 'walk', x, y, tag },
-        { k: 'hide', dur: def.untilHour ? Infinity : secs, tag },
-      ]);
     } else {
-      if (def.at === 'wander') ({ x, y } = randomSpot());
+      const place = placeOf(def) ?? a.place;
+      if (def.at === 'wander') ({ x, y } = randomSpot(place));
       else if (def.at !== 'here') {
         const sp = SPOT.get(def.at)!;
         const used = new Set(Object.values(this.doc.chars).filter((o) => o !== c && o.act?.spot === def.at).map((o) => `${o.act!.x},${o.act!.y}`));
         const slot = sp.use.find((u) => !used.has(`${u.x},${u.y}`)) ?? sp.use[0];
         x = slot.x; y = slot.y; face = slot.face;
       }
-      const cmds: Parameters<Actor['plan']>[0] = [];
-      if (Math.hypot(x - a.x, y - a.y) > 4) cmds.push({ k: 'walk', x, y, tag });
-      cmds.push({ k: 'act', body: def.body, dur: secs, facing: face, tag });
+      const cmds = this.route(a, place, tag);
+      if (cmds.length || Math.hypot(x - a.x, y - a.y) > 4) cmds.push({ k: 'walk', x, y, tag });
+      cmds.push({ k: 'act', body: def.body, face: def.face, dur: def.untilHour ? Infinity : secs, facing: face, tag });
       a.plan(cmds);
     }
 
@@ -263,15 +277,15 @@ export class Sim {
       return;
     }
 
-    if (!run.doing && tagNow === run.tag && a.body !== 'walk' && (a.hidden || a.body === def.body || def.at === 'partner')) {
+    if (!run.doing && tagNow === run.tag && a.body !== 'walk' && (a.body === def.body || def.at === 'partner')) {
       run.doing = now;
       act.phase = 'do';
       if (def.social) this.socialStart(a, c, def, run);
     }
     if (act.endAt && run.doing && now >= act.endAt) {
-      // timed hidden action (sleep): the sim ends it
+      // timed by the game clock (sleep): the sim ends it
       this.complete(a, c, def, run, 1);
-      a.plan([{ k: 'show' }]);
+      a.plan([{ k: 'wake' }]);
       return;
     }
     if (tagNow !== run.tag) {
@@ -297,6 +311,7 @@ export class Sim {
     c.act = undefined;
     this.runs.delete(a.rec.id);
     if (partnerId) this.release(partnerId, run.tag);
+    if (a.body === 'sleep' && !a.busy) a.command({ k: 'wake' }); // a nap ran out
     if (frac <= 0) return;
 
     const argue = run.outcome === 'argue';
@@ -304,7 +319,7 @@ export class Sim {
     for (const t of def.tags) c.counters[t] = (c.counters[t] ?? 0) + 1;
     c.counters['a:' + def.id] = (c.counters['a:' + def.id] ?? 0) + 1;
     if (this.world().night) c.counters.night = (c.counters.night ?? 0) + 1;
-    if (this.clock.weather() === 'rain' && !def.hide) c.counters.rainedOn = (c.counters.rainedOn ?? 0) + 1;
+    if (this.clock.weather() === 'rain' && !indoor(def)) c.counters.rainedOn = (c.counters.rainedOn ?? 0) + 1;
     if (frac < 0.6) return;
 
     const pc = partnerId ? this.doc.chars[partnerId] : undefined;
@@ -445,7 +460,7 @@ export class Sim {
     const H = Math.min(48, hours);
     const steps = Math.ceil(H);
     const startHour = (this.clock.hour() - H + 48) % 24;
-    const ags = this.agents().length ? this.agents() : this.records().map((r) => ({ id: r.id, name: r.name, life: this.doc.chars[r.id], x: 0, y: 0, approachable: true, prefs: prefsFromLikes(r.persona.likes, r.persona.dislikes) }));
+    const ags = this.agents().length ? this.agents() : this.records().map((r) => ({ id: r.id, name: r.name, life: this.doc.chars[r.id], x: 0, y: 0, place: 'out' as const, approachable: true, prefs: prefsFromLikes(r.persona.likes, r.persona.dislikes) }));
     const lines: string[] = [];
     for (let s = 0; s < steps; s++) {
       const hour = (startHour + s) % 24;

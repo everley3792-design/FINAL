@@ -50,6 +50,8 @@ export interface CharacterRecord {
   onIsland: boolean;
   /** Last known island position, restored on load. */
   pos?: { x: number; y: number };
+  /** where the character was last: on the island or inside the house */
+  place?: 'out' | 'home';
   createdAt: number;
 }
 

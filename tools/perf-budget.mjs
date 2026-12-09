@@ -17,8 +17,12 @@ const page = await browser.newPage({ viewport: { width: 412, height: 900 }, hasT
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+const t0 = Date.now();
 await page.goto(url);
 await page.waitForFunction(() => window.OCS && document.querySelector('.bottom-nav'));
+// steady state: measure once the world is built and characters are spawned
+await page.waitForFunction(() => window.OCS.ready, null, { timeout: 30000 });
+const bootMs = Date.now() - t0;
 await page.waitForTimeout(1500);
 
 const stats = await page.evaluate(() => new Promise((res) => {
@@ -51,6 +55,7 @@ if (shots) {
 }
 
 const result = {
+  bootMs,
   ...stats,
   longFramePct: +longPct.toFixed(1),
   idleMutationsPerFrame: +mutPerFrame.toFixed(2),

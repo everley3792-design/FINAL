@@ -1,32 +1,42 @@
 /**
- * Interaction spots on the island. Each spot "advertises" what it is good for
- * (Sims-style smart objects); the Utility AI reads these, the stage draws the
- * matching prop, and the obstacle list is derived from them.
+ * Interaction spots ("smart objects"). Outdoor positions follow the v3.3 home
+ * island layout; indoor spots belong to the house interior. The Utility AI
+ * reads these, the scene draws the matching props, obstacles derive from them.
  *
- * Coordinates are island units (origin = island centre, +y towards camera).
+ * Coordinates are world units (see world/space.ts).
  */
-export type SpotId = 'door' | 'bench' | 'flowerbed' | 'pond' | 'lookout' | 'picnic' | 'fruit';
+import { X, Y, type Place } from './space';
+
+export type SpotId =
+  | 'door' | 'bench' | 'flowerbed' | 'pond' | 'lookout' | 'picnic' | 'fruit' | 'campfire' | 'well'
+  | 'idoor' | 'bed' | 'table' | 'tub' | 'shelf' | 'kitchen';
 
 export interface Spot {
   id: SpotId;
   name: string;
-  /** where the prop is drawn */
-  x: number;
-  y: number;
+  place: Place;
   /** where a character stands/sits to use it (several = capacity) */
   use: { x: number; y: number; face: 1 | -1 }[];
-  /** collision ellipse (0 = walk-through, e.g. a picnic mat) */
-  block?: { rx: number; ry: number; dy?: number };
 }
 
 export const SPOTS: Spot[] = [
-  { id: 'door', name: '小屋', x: -60, y: -40, use: [{ x: -60, y: -18, face: 1 }] },
-  { id: 'bench', name: '長椅', x: 58, y: 26, use: [{ x: 48, y: 33, face: 1 }, { x: 70, y: 33, face: -1 }], block: { rx: 26, ry: 5, dy: -3 } },
-  { id: 'flowerbed', name: '花圃', x: -150, y: 68, use: [{ x: -150, y: 86, face: 1 }, { x: -122, y: 80, face: -1 }], block: { rx: 28, ry: 10 } },
-  { id: 'pond', name: '小池塘', x: 160, y: 60, use: [{ x: 114, y: 66, face: 1 }, { x: 160, y: 86, face: -1 }], block: { rx: 38, ry: 15 } },
-  { id: 'lookout', name: '望遠鏡', x: -24, y: 104, use: [{ x: -6, y: 100, face: -1 }, { x: -44, y: 98, face: 1 }], block: { rx: 7, ry: 4 } },
-  { id: 'picnic', name: '野餐墊', x: 44, y: -72, use: [{ x: 32, y: -70, face: 1 }, { x: 58, y: -70, face: -1 }] },
-  { id: 'fruit', name: '果樹', x: -180, y: 40, use: [{ x: -164, y: 54, face: -1 }] },
+  // ---- island (v3.3 layout)
+  { id: 'door', name: '小屋', place: 'out', use: [{ x: 150, y: Y(0.612), face: 1 }] },
+  { id: 'bench', name: '長椅', place: 'out', use: [{ x: X(0.62), y: Y(1.04), face: 1 }, { x: X(0.71), y: Y(1.04), face: -1 }] },
+  { id: 'campfire', name: '營火', place: 'out', use: [{ x: X(0.1), y: Y(1.01), face: 1 }, { x: X(0.34), y: Y(1.01), face: -1 }, { x: X(0.22), y: Y(1.065), face: 1 }] },
+  { id: 'flowerbed', name: '花圃', place: 'out', use: [{ x: X(1.05), y: Y(0.81), face: 1 }, { x: X(1.17), y: Y(0.815), face: -1 }] },
+  { id: 'pond', name: '小海灘', place: 'out', use: [{ x: X(0.86), y: Y(1.09), face: 1 }, { x: X(1.0), y: Y(1.09), face: -1 }] },
+  { id: 'lookout', name: '海邊', place: 'out', use: [{ x: X(-0.42), y: Y(1.06), face: -1 }, { x: X(-0.3), y: Y(1.075), face: -1 }] },
+  { id: 'picnic', name: '野餐墊', place: 'out', use: [{ x: X(0.37), y: Y(0.905), face: 1 }, { x: X(0.47), y: Y(0.905), face: -1 }] },
+  { id: 'fruit', name: '大樹', place: 'out', use: [{ x: X(1.24), y: Y(0.645), face: 1 }] },
+  { id: 'well', name: '水井', place: 'out', use: [{ x: X(0.0), y: Y(0.645), face: -1 }] },
+  // ---- inside the house
+  { id: 'idoor', name: '門口', place: 'home', use: [{ x: 262, y: 1185, face: 1 }] },
+  { id: 'bed', name: '床', place: 'home', use: [{ x: 400, y: 1220, face: 1 }, { x: 545, y: 1224, face: -1 }, { x: 690, y: 1352, face: -1 }] },
+  { id: 'table', name: '餐桌', place: 'home', use: [{ x: 405, y: 1450, face: 1 }, { x: 600, y: 1450, face: -1 }] },
+  { id: 'kitchen', name: '廚房', place: 'home', use: [{ x: 700, y: 1195, face: 1 }] },
+  { id: 'tub', name: '浴缸', place: 'home', use: [{ x: 770, y: 1612, face: -1 }] },
+  { id: 'shelf', name: '書架', place: 'home', use: [{ x: 230, y: 1430, face: -1 }] },
 ];
 
 export const SPOT = new Map(SPOTS.map((s) => [s.id, s]));

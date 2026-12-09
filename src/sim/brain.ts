@@ -11,7 +11,8 @@
  * then picks among the top three weighted by score² — characters are
  * sensible but never robotic. Pure function: no actors, no rendering.
  */
-import { ACTIONS, type ActionDef, type WorldView } from './actions';
+import { ACTIONS, indoor, type ActionDef, type WorldView } from './actions';
+import type { Place } from '../world/space';
 import { emotion, rel, urgency, type CharLife, type LifeDoc, type Need } from './life';
 import { TRAIT } from './personality';
 import { SPOT } from '../world/spots';
@@ -22,6 +23,8 @@ export interface Agent {
   life: CharLife;
   x: number;
   y: number;
+  /** on the island or inside the house */
+  place: Place;
   /** can be approached for a social action */
   approachable: boolean;
   /** tag weights from the character's free-text likes */
@@ -88,13 +91,15 @@ function context(self: Agent, a: ActionDef, w: WorldView): number {
     if (a.tags.some((t) => t === 'play' || t === 'explore' || t === 'exercise')) m *= 0.15;
     if (a.tags.includes('rest') || a.tags.includes('home')) m *= 1.8;
   }
-  if ((w.weather === 'rain' || w.weather === 'storm') && !a.hide && !a.tags.includes('rain')) m *= tr.includes('rainlover') ? 1 : 0.55;
-  if (tr.includes('timid') && w.weather === 'storm' && !a.hide) m *= 0.3;
+  if ((w.weather === 'rain' || w.weather === 'storm') && !indoor(a) && !a.tags.includes('rain')) m *= tr.includes('rainlover') ? 1 : 0.55;
+  if (tr.includes('timid') && w.weather === 'storm' && !indoor(a)) m *= 0.3;
   return m;
 }
 
-function distanceFactor(self: Agent, x: number, y: number) {
-  return 1 - 0.35 * Math.min(1, Math.hypot(self.x - x, self.y - y) / 420);
+function distanceFactor(self: Agent, x: number, y: number, place: Place) {
+  // going through the door counts as a walk of its own
+  const d = place === self.place ? Math.hypot(self.x - x, self.y - y) : 500;
+  return 1 - 0.35 * Math.min(1, d / 900);
 }
 
 export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDoc, recent: string[], rand = Math.random): Choice[] {
@@ -111,13 +116,14 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
 
     if (a.at !== 'partner') {
       const sp = a.at !== 'wander' && a.at !== 'here' ? SPOT.get(a.at) : null;
-      if (sp) s *= distanceFactor(self, sp.x, sp.y);
+      if (sp) s *= distanceFactor(self, sp.use[0].x, sp.use[0].y, sp.place);
+      else if (a.at === 'wander' && self.place === 'home') s *= 0.8;
       out.push({ act: a, score: s * (0.85 + rand() * 0.3) });
       continue;
     }
 
     for (const o of others) {
-      if (o.id === self.id || !o.approachable) continue;
+      if (o.id === self.id || !o.approachable || o.place !== self.place) continue;
       const r = rel(doc, self.id, o.id);
       let m = (1 + r.fam * 0.5) * (r.aff < -0.3 ? 0.15 : 1 + r.aff * 0.6);
       const oe = emotion(o.life);
@@ -145,7 +151,7 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
           // clingy characters seek their favourite person
           m *= 1 + c.pers.dims.clingy * Math.max(0, r.aff) * 0.8;
       }
-      const sc = s * m * distanceFactor(self, o.x, o.y) * (0.85 + rand() * 0.3);
+      const sc = s * m * distanceFactor(self, o.x, o.y, o.place) * (0.85 + rand() * 0.3);
       if (sc > 0.001) out.push({ act: a, partner: o.id, score: sc });
     }
   }

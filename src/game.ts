@@ -9,11 +9,13 @@ import { SaveStore, newDoc, type SaveDoc, type Settings } from './core/save';
 import { applyLegacy, extractBlobs, hasLegacyData, readLegacyIDB, readLegacyLocalStorage } from './core/legacy';
 import { demoCharacters, type CharacterRecord } from './sim/character';
 import { Actor, clearPath, walkable, type Command } from './world/actor';
-import { SpriteRig } from './render/rig';
+import { SpriteRig, type Rig } from './render/rig';
+import { LegacyCatRig } from './render/catrig';
+import type { Place } from './world/space';
 import { attachInput } from './render/input';
 import { Texture } from 'pixi.js';
 import { budgetFor } from './core/quality';
-import { Stage } from './render/stage';
+import { Stage, type CamMode } from './render/stage';
 import { Sim } from './sim/sim';
 import { newLifeDoc } from './sim/life';
 
@@ -43,6 +45,10 @@ export class Game {
   /** Bumped when sim state worth showing changes (≤ 1×/s). UI reads it to re-render. */
   lifeVer = signal(0);
   away = signal<string | null>(null);
+  /** world built and every character spawned */
+  ready = false;
+  /** what the camera shows: place on screen + camera mode */
+  view = signal<{ place: Place; mode: CamMode }>({ place: 'out', mode: 'follow' });
 
   async boot(worldHost: HTMLElement) {
     let doc = await this.store.load().catch(() => null);
@@ -83,8 +89,14 @@ export class Game {
       this.stage.homeCount = home;
     };
     this.roster.value = [...doc.characters];
+    this.stage.onView = (place, mode) => {
+      this.view.value = { place, mode };
+      if (this.doc.settings.camMode !== mode) { this.doc.settings.camMode = mode; this.save(); }
+    };
     this.setControlled(doc.controlled, false);
+    this.stage.setCamMode(doc.settings.camMode ?? 'follow');
     this.bindInput();
+    this.ready = true;
     let persistTick = 0;
 
     // UI clock refresh: once per real second is enough (text changes once per game minute).
@@ -115,13 +127,15 @@ export class Game {
   // ---------------------------------------------------------- characters
 
   private async spawn(rec: CharacterRecord) {
-    let rig;
+    let rig: Rig | undefined;
     if (rec.art) {
       try {
         const blob = await this.store.getAsset(rec.art.asset);
         if (blob) rig = new SpriteRig(Texture.from(await createImageBitmap(blob)), rec.art.w, rec.art.h);
       } catch { /* fall back to the cat rig */ }
     }
+    // the original v3 cat art, sliced into animatable layers
+    rig ??= await LegacyCatRig.create(rec.look as unknown as Record<string, unknown>, this.stage.texPx * (290 / 260) * 1.25);
     this.stage.addActor(new Actor(rec, rig));
   }
 
@@ -137,7 +151,7 @@ export class Game {
       a.controlled = a.rec.id === id;
       a.selected = a.controlled;
     }
-    this.stage.cam.followId = id;
+    if (id) this.stage.cam.followId = id;
     if (haptic) this.haptic(10);
     this.save();
   }
@@ -177,11 +191,18 @@ export class Game {
       onGroundTap: (x, y) => {
         if (this.menu.value) { this.menu.value = null; return; }
         const a = this.actor(this.controlled.value);
+        if (st.hitHouse(x, y)) { this.goInside(true); return; }
         if (!a) return;
-        const p = st.toIsland(x, y);
-        if (!walkable(p.x, p.y)) { a.command({ k: 'hop' }); return; }
+        const place = st.viewPlace;
+        const p = st.toWorld(x, y);
+        if (a.place !== place) {
+          // controlled character is on the other side of the door: walk them over first
+          this.sim.goTo(a, place, walkable(p.x, p.y, place) ? p : undefined);
+          return;
+        }
+        if (!walkable(p.x, p.y, place)) { a.command({ k: 'hop' }); return; }
         a.command({ k: 'walk', x: p.x, y: p.y });
-        if (!clearPath(a.x, a.y, p.x, p.y)) a.say('嗯……那邊好像過不去？', 2);
+        if (!clearPath(a.x, a.y, p.x, p.y, place)) a.say('嗯……那邊好像過不去？', 2);
       },
       pan: (dx, dy) => { this.menu.value = null; st.pan(dx, dy); },
       zoom: (f, x, y) => { this.menu.value = null; st.zoomAt(f, x, y); },
@@ -192,6 +213,31 @@ export class Game {
 
   save() {
     this.store.schedule(this.doc);
+  }
+
+  // ---------------------------------------------------------- camera / places
+
+  setCamMode(mode: CamMode) {
+    const id = this.controlled.value ?? this.stage.cam.followId;
+    this.stage.setCamMode(mode, mode === 'follow' ? id : undefined);
+    this.haptic(6);
+  }
+
+  /** Look inside the house; with `walk`, the controlled character goes in too. */
+  goInside(walk = false) {
+    const a = this.actor(this.controlled.value);
+    if (walk && a && a.place === 'out') this.sim.goTo(a, 'home');
+    if (this.stage.cam.mode === 'follow' && a && walk) return; // the camera follows them through the door
+    if (this.stage.cam.mode === 'follow' || this.stage.cam.mode === 'auto') this.stage.setCamMode('free');
+    this.stage.setView('home');
+  }
+
+  goOutside(walk = false) {
+    const a = this.actor(this.controlled.value);
+    if (walk && a && a.place === 'home') this.sim.goTo(a, 'out');
+    if (this.stage.cam.mode === 'follow' && a && walk) return;
+    if (this.stage.cam.mode === 'follow' || this.stage.cam.mode === 'auto') this.stage.setCamMode('free');
+    this.stage.setView('out');
   }
 
   readClock(): ClockView {

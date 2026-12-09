@@ -218,3 +218,29 @@ input[type="range"] { width: 100%; height: 32px; accent-color: var(--accent); }
 .journal small { color: var(--ink-2); }
 .journal .sfx { margin-left: 6px; font-size: 12px; font-weight: 800; color: var(--accent); }
 .btn.wide { width: 100%; }
+
+/* camera + place controls */
+.cam-bar { position: absolute; right: 12px; bottom: calc(96px + var(--safe-b)); display: flex; flex-direction: column; gap: 10px; }
+.round-btn {
+  width: 52px; height: 52px; border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  background: var(--surface); box-shadow: var(--shadow); font-size: 10px; font-weight: 800; color: var(--ink-2);
+  transition: transform var(--dur-out) var(--ease);
+}
+.round-btn:active { transform: scale(0.94); }
+.round-btn svg { width: 20px; height: 20px; color: var(--ink); }
+.cam-pop {
+  position: absolute; right: 74px; bottom: calc(96px + var(--safe-b)); width: min(280px, calc(100vw - 100px));
+  display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 22px; background: var(--surface); box-shadow: var(--shadow);
+  animation: pop-in var(--dur-in) var(--ease);
+}
+.cam-pop button { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 16px; text-align: left; min-height: 52px; }
+.cam-pop button.on { background: var(--accent-soft); }
+.cam-pop span { display: flex; flex-direction: column; gap: 1px; }
+.cam-pop b { font-size: 14px; }
+.cam-pop small { font-size: 11.5px; color: var(--ink-2); line-height: 1.35; }
+.place-tag {
+  position: absolute; left: 50%; top: calc(66px + var(--safe-t)); transform: translateX(-50%);
+  padding: 5px 14px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow); font-size: 12px; font-weight: 800; color: var(--ink-2);
+  pointer-events: none;
+}
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }

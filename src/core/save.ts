@@ -18,6 +18,8 @@ const DOC_KEY = 'world';
 export interface Settings {
   theme: 'system' | 'light' | 'dark';
   quality: 'quality' | 'balanced' | 'saver' | 'custom';
+  /** last camera mode (跟隨／自由／全景／導播) */
+  camMode?: 'follow' | 'free' | 'overview' | 'auto';
   reducedMotion: 'system' | 'on' | 'off';
   haptics: boolean;
   custom: { fps: 30 | 60; resolution: number; particles: number; maxActors: number };

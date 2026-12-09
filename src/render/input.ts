@@ -82,6 +82,7 @@ export function attachInput(el: HTMLElement, h: InputHooks) {
       const dir = Math.sign(dy);
       if (dir && lastDir && dir !== lastDir && Math.abs(dy) > 1) reversals++;
       if (dir) lastDir = dir;
+      if (totX + totY > 10) clearTimeout(longT); // a moving finger is never a long-press
       if (totX > 14 && travelX > travelY * 1.3) { clearTimeout(longT); mode = 'pan'; }
       else if ((travelY > 36 && travelY > travelX * 1.5) || (reversals >= 1 && travelY > 18)) { clearTimeout(longT); mode = 'pet'; }
       else return;

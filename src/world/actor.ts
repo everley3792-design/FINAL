@@ -1,23 +1,27 @@
 /**
- * Actor = a character's body on the island: position, locomotion, a command
- * queue and rig driving. It has no opinions — the Sim (Utility AI) decides
- * what to do via the `brain` hook and tags commands so it can tell when its
- * plan finished or was interrupted by the player.
+ * Actor = a character's body in the world: place (island / inside the house),
+ * position, locomotion, a command queue and rig driving. It has no opinions —
+ * the Sim (Utility AI) decides via the `brain` hook and tags commands so it
+ * can tell when its plan finished or was interrupted by the player.
  */
 import { Container, Graphics, Text } from 'pixi.js';
 import type { CharacterRecord } from '../sim/character';
-import { CatRig, type Body, type Face, type Pose, type Rig } from '../render/rig';
-import { ISLAND } from '../render/island';
+import type { Body, Face, Pose, Rig } from '../render/rig';
+import { clearPath, persp, randomSpot, walkable, type Place } from './space';
+import { SPOT } from './spots';
+
+export { clearPath, randomSpot, walkable } from './space';
 
 export interface ActorCtx {
   night: boolean;
+  /** actors sharing this actor's place */
   others: Actor[];
   /** Screen-space overlay for bubbles (above world and lighting). */
   overlay: Container;
   toScreen(x: number, y: number): { x: number; y: number };
-  /** island scale (px per world unit) */
-  scale: number;
   screenW: number;
+  /** place currently on screen */
+  viewPlace: Place;
 }
 
 export type Command = (
@@ -30,51 +34,23 @@ export type Command = (
   | { k: 'pet' }
   /** hold a body pose for `dur` seconds (Infinity = until replaced) */
   | { k: 'act'; body: Body; face?: Face; dur: number; facing?: 1 | -1; lookAt?: string }
-  /** go inside (fade out) for `dur` seconds (Infinity = until `show`) */
-  | { k: 'hide'; dur: number }
-  | { k: 'show' }
+  /** go through the house door (fade out at one side, appear at the other) */
+  | { k: 'enter' }
+  | { k: 'exit' }
 ) & { tag?: string };
-
-/** Static obstacles in island coords (ellipses). Filled by the world. */
-export const OBSTACLES: { x: number; y: number; rx: number; ry: number }[] = [];
-
-export function walkable(x: number, y: number, margin = 0): boolean {
-  const ex = x / (ISLAND.rx * 0.86 - margin), ey = y / (ISLAND.ry * 0.8 - margin * 0.5);
-  if (ex * ex + ey * ey > 1) return false;
-  for (const o of OBSTACLES) {
-    const dx = (x - o.x) / (o.rx + margin), dy = (y - o.y) / (o.ry + margin * 0.5);
-    if (dx * dx + dy * dy < 1) return false;
-  }
-  return true;
-}
-
-/** Straight segment check, sampled. */
-export function clearPath(x0: number, y0: number, x1: number, y1: number): boolean {
-  const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 10));
-  for (let i = 1; i <= n; i++) if (!walkable(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n)) return false;
-  return true;
-}
-
-export function randomSpot(rand = Math.random): { x: number; y: number } {
-  for (let i = 0; i < 40; i++) {
-    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 0.95;
-    const x = Math.cos(a) * ISLAND.rx * 0.8 * r, y = Math.sin(a) * ISLAND.ry * 0.74 * r;
-    if (walkable(x, y, 6)) return { x, y };
-  }
-  return { x: 0, y: 40 };
-}
 
 const slider = (c: CharacterRecord, k: string) => (c.persona.sliders[k] ?? 50) / 100;
 
 /** Fallback brain (no sim attached): gentle wandering. */
 function wander(a: Actor) {
-  const p = randomSpot();
-  if (clearPath(a.x, a.y, p.x, p.y)) a.command({ k: 'walk', x: p.x, y: p.y });
+  const p = randomSpot(a.place);
+  if (clearPath(a.x, a.y, p.x, p.y, a.place)) a.command({ k: 'walk', x: p.x, y: p.y });
 }
 
 export class Actor {
   view = new Container();
   rig: Rig;
+  place: Place = 'out';
   x: number;
   y: number;
   vx = 0;
@@ -94,32 +70,39 @@ export class Actor {
   brain?: (a: Actor) => void;
   /** Called when the player strokes the character (sim: moodlets / bonding). */
   onPetted?: (a: Actor) => void;
+  /** Called after the actor changes place (stage re-parents the view). */
+  onPlace?: (a: Actor) => void;
   /** tag of the command that last ended, and whether it ran to completion */
   lastEnd: { tag?: string; ok: boolean } = { ok: true };
-  hidden = false;
   culled = false;
   speedMul = 1;
   /** sticky expression set by the sim (sad, grumpy, …) when nothing else overrides */
   baseFace: Face = 'normal';
+  private fade = 1;
   private stroke = 0;
   private petMeter = 0;
   private bubble?: Container;
   private bubbleLife = 0;
   private lookT = 0;
 
-  constructor(public rec: CharacterRecord, rig?: Rig) {
-    this.rig = rig ?? new CatRig(rec.look);
+  constructor(public rec: CharacterRecord, rig: Rig) {
+    this.rig = rig;
     this.view.addChild(this.rig.view);
-    const p = rec.pos && walkable(rec.pos.x, rec.pos.y) ? rec.pos : randomSpot();
+    const pl: Place = rec.place === 'home' ? 'home' : 'out';
+    const ok = !!rec.pos && walkable(rec.pos.x, rec.pos.y, pl);
+    const p = ok ? rec.pos! : randomSpot('out');
+    this.place = ok ? pl : 'out';
     this.x = p.x;
     this.y = p.y;
-    this.view.scale.set(rec.scale || 1);
     this.syncView();
   }
 
-  /** Personality-scaled walking speed (units/s). */
+  /** True while inside the house (the island view doesn't show them). */
+  get hidden() { return this.place === 'home'; }
+
+  /** Personality-scaled walking speed (world units/s). */
   get speed() {
-    return (38 + slider(this.rec, 'pace') * 30 + slider(this.rec, 'lively') * 12) * this.speedMul;
+    return (105 + slider(this.rec, 'pace') * 80 + slider(this.rec, 'lively') * 35) * this.speedMul * persp(this.y, this.place);
   }
 
   /** Tag of the running or queued plan (undefined = idle / untagged). */
@@ -141,7 +124,6 @@ export class Actor {
     this.cur = null;
     this.timer = 0;
     if (this.body !== 'sleep') this.body = 'idle';
-    if (this.hidden && cs[0]?.k !== 'hide') this.unhide();
   }
 
   private end(ok = true) {
@@ -149,11 +131,6 @@ export class Actor {
     this.cur = null;
     this.timer = 0;
     if (this.body !== 'sleep') this.body = 'idle';
-  }
-
-  private unhide() {
-    this.hidden = false;
-    this.view.visible = true;
   }
 
   get busy() {
@@ -197,7 +174,7 @@ export class Actor {
     return pool.length ? pool[Math.floor(Math.random() * pool.length)] : kind === 'pet' ? '嘿嘿～' : '……';
   }
 
-  /** Only one bubble on screen at a time keeps the island readable (P3 adds a proper dialogue queue). */
+  /** Only one bubble on screen at a time keeps the scene readable. */
   static speaking: Actor | null = null;
 
   say(text: string, life = 3.2) {
@@ -221,6 +198,16 @@ export class Actor {
     this.bubbleLife = life;
   }
 
+  /** Move to the other side of the house door. */
+  private crossDoor(to: Place) {
+    const d = SPOT.get(to === 'home' ? 'idoor' : 'door')!.use[0];
+    this.place = to;
+    this.x = d.x;
+    this.y = d.y + (to === 'home' ? 30 : 20);
+    this.vx = this.vy = 0;
+    this.onPlace?.(this);
+  }
+
   // ------------------------------------------------------------ simulation
 
   update(dt: number, ctx: ActorCtx) {
@@ -229,25 +216,24 @@ export class Actor {
       this.cur = this.queue.shift()!;
       this.timer = 0;
       if (this.cur.k === 'wake') { this.wake(); this.cur = null; }
-      else if (this.cur.k === 'show') { this.unhide(); this.lastEnd = { tag: this.cur.tag, ok: true }; this.cur = null; this.face = 'happy'; this.timer = 0; }
     }
     const c = this.cur;
     this.timer += dt;
+    let crossing = false;
 
     if (c) {
       switch (c.k) {
         case 'walk': {
           const dx = c.x - this.x, dy = c.y - this.y, d = Math.hypot(dx, dy);
-          if (d < 3 || this.timer > 25) { this.end(); break; }
-          // arrive: ease out over the last 30 units
-          const sp = this.speed * Math.min(1, d / 30 + 0.25);
+          if (d < 6 || this.timer > 30) { this.end(d < 40); break; }
+          const sp = this.speed * Math.min(1, d / 70 + 0.25);
           tvx = (dx / d) * sp;
           tvy = (dy / d) * sp;
           this.body = 'walk';
           break;
         }
         case 'hop': this.body = 'hop'; if (this.timer > 0.75) this.end(); break;
-        case 'wave': this.body = 'wave'; this.face = 'happy'; if (this.timer > 1.6) { this.face = 'normal'; this.end(); } break;
+        case 'wave': this.body = 'wave'; this.face = 'happy'; if (this.timer > 1.6) { this.face = this.baseFace; this.end(); } break;
         case 'sit': this.body = 'sit'; if (this.timer > (c.dur ?? 8)) this.end(); break;
         case 'sleep': this.body = 'sleep'; if (this.timer > (c.dur ?? 40)) { this.wake(); } break;
         case 'pet': this.body = 'pet'; if (this.timer > 1.1) { this.end(); this.face = 'happy'; this.thinkIn = 1.5; } break;
@@ -255,15 +241,20 @@ export class Actor {
           this.body = c.body;
           if (c.face) this.face = c.face;
           if (c.facing) this.facing = c.facing;
-          if (c.lookAt) { const o = ctx.others.find((x) => x.rec.id === c.lookAt); if (o && Math.abs(o.x - this.x) > 4) this.facing = Math.sign(o.x - this.x); }
+          if (c.lookAt) { const o = ctx.others.find((x) => x.rec.id === c.lookAt); if (o && Math.abs(o.x - this.x) > 8) this.facing = Math.sign(o.x - this.x); }
           if (this.timer > c.dur) { this.face = this.baseFace; this.end(); }
           break;
         }
-        case 'hide':
-          this.hidden = true;
+        case 'enter':
+        case 'exit': {
+          const to: Place = c.k === 'enter' ? 'home' : 'out';
+          if (this.place === to) { this.end(); break; }
+          crossing = true;
           this.body = 'idle';
-          if (this.timer > c.dur) { this.unhide(); this.end(); }
+          this.fade = Math.max(0, 1 - this.timer / 0.35);
+          if (this.timer > 0.4) { this.crossDoor(to); this.fade = 0; this.end(); }
           break;
+        }
       }
     } else if (this.body !== 'sleep') {
       if (this.body !== 'sit') this.body = 'idle';
@@ -274,49 +265,45 @@ export class Actor {
       }
     }
     if (!c && this.timer > 2) this.face = this.baseFace;
+    if (!crossing && this.fade < 1) this.fade = Math.min(1, this.fade + dt * 4);
 
-    // separation from other actors (soft)
+    // soft separation from others in the same place
     for (const o of ctx.others) {
-      if (o === this || o.hidden || this.hidden) continue;
-      const dx = this.x - o.x, dy = (this.y - o.y) * 1.6, d = Math.hypot(dx, dy);
-      if (d > 0.01 && d < 26) { tvx += (dx / d) * (26 - d) * 2.2; tvy += (dy / d) * (26 - d) * 1.2; }
+      if (o === this || o.place !== this.place) continue;
+      const dx = this.x - o.x, dy = (this.y - o.y) * 1.8, d = Math.hypot(dx, dy), R = 70 * persp(this.y, this.place);
+      if (d > 0.01 && d < R) { tvx += (dx / d) * (R - d) * 2.2; tvy += (dy / d) * (R - d) * 1.1; }
     }
 
-    // acceleration → anticipation on start, glide on stop
     const acc = Math.min(1, dt * 7);
     this.vx += (tvx - this.vx) * acc;
     this.vy += (tvy - this.vy) * acc;
-    const nx = this.x + this.vx * dt, ny = this.y + this.vy * dt;
-    if (walkable(nx, ny)) { this.x = nx; this.y = ny; }
-    else if (walkable(nx, this.y)) { this.x = nx; this.vy = 0; }
-    else if (walkable(this.x, ny)) { this.y = ny; this.vx = 0; }
-    else { this.vx = this.vy = 0; if (c?.k === 'walk') this.end(); }
-    // turn only while really walking, with hysteresis, so separation nudges never flip-flop
-    if (this.body === 'walk' && Math.abs(this.vx) > 12 && Math.abs(this.vx) > Math.abs(this.vy) * 0.35) this.facing = Math.sign(this.vx);
+    const nx = this.x + this.vx * dt, ny = this.y + this.vy * dt, pl = this.place;
+    if (walkable(nx, ny, pl)) { this.x = nx; this.y = ny; }
+    else if (walkable(nx, this.y, pl)) { this.x = nx; this.vy = 0; }
+    else if (walkable(this.x, ny, pl)) { this.y = ny; this.vx = 0; }
+    else { this.vx = this.vy = 0; if (c?.k === 'walk' && this.timer > 0.6) this.end(false); }
+    if (this.body === 'walk' && Math.abs(this.vx) > 30 && Math.abs(this.vx) > Math.abs(this.vy) * 0.35) this.facing = Math.sign(this.vx);
 
-    // idle glances
     this.lookT -= dt;
     if (this.lookT <= 0) { this.look = Math.random() < 0.4 ? 0 : (Math.random() - 0.5) * 2; this.lookT = 1.5 + Math.random() * 3; }
 
-    // fade in/out when entering or leaving a building
-    this.view.alpha += ((this.hidden ? 0 : 1) - this.view.alpha) * Math.min(1, dt * 6);
-    this.view.visible = !this.culled && (this.view.alpha > 0.02 || !this.hidden);
     const pose: Pose = { body: this.body, face: this.face, vx: this.vx, vy: this.vy, facing: this.facing, look: this.body === 'walk' ? 0 : this.look, stroke: this.stroke, selected: this.selected };
     this.stroke = 0;
     this.petMeter = Math.max(0, this.petMeter - dt * 60);
     this.rig.update(dt, pose);
+    this.view.alpha = this.fade;
 
+    const onScreen = ctx.viewPlace === this.place && !this.culled;
     if (this.bubble) {
       this.bubbleLife -= dt;
       const b = this.bubble;
       b.alpha = Math.min(1, b.alpha + dt * 6, this.bubbleLife * 2);
       if (!b.parent) ctx.overlay.addChild(b);
-      // screen space: constant size, above the head, clamped inside the screen
-      const head = ctx.toScreen(this.x, this.y - 84 * (this.rec.scale || 1));
+      const head = ctx.toScreen(this.x, this.y - (this.rig.top ?? 84) * this.view.scale.y - 6);
       const half = (b as any).w / 2 + 8;
       b.x = Math.max(half, Math.min(ctx.screenW - half, head.x));
       b.y = Math.max((b as any).h + 70, head.y) - Math.min(1, b.alpha) * 4;
-      b.visible = this.view.visible;
+      b.visible = onScreen;
       if (this.bubbleLife <= 0) { b.destroy({ children: true }); this.bubble = undefined; if (Actor.speaking === this) Actor.speaking = null; }
     }
     this.syncView();
@@ -324,17 +311,19 @@ export class Actor {
 
   private syncView() {
     this.view.position.set(this.x, this.y);
+    this.view.scale.set((this.rec.scale || 1) * persp(this.y, this.place));
     this.view.zIndex = this.y;
   }
 
-  /** Point test in island coords. */
+  /** Point test in world coords. */
   hitTest(x: number, y: number): boolean {
-    const s = this.rec.scale || 1, h = this.rig.hit;
+    const s = this.view.scale.x, h = this.rig.hit;
     const dx = (x - this.x) / (h.rx * s), dy = (y - (this.y + h.cy * s)) / (h.ry * s);
     return dx * dx + dy * dy <= 1;
   }
 
   persist() {
     this.rec.pos = { x: Math.round(this.x), y: Math.round(this.y) };
+    this.rec.place = this.place;
   }
 }

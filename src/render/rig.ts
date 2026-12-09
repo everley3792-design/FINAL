@@ -38,6 +38,8 @@ export interface Pose {
 export interface Rig {
   view: Container;
   update(dt: number, p: Pose): void;
+  /** head-top height above the feet in local units (bubbles, z's) */
+  top?: number;
   /** Optional: personality quirks → gait shape. */
   setGait?(g: { bob: number; stride: number; swing: number }): void;
   /** Local hit radius (for input). */
@@ -60,7 +62,7 @@ const mixC = (a: number, b: number, t: number) => {
 };
 
 /** Critically-damped-ish spring. */
-class Spring {
+export class Spring {
   v = 0;
   constructor(public x = 0, public k = 120, public d = 14) {}
   step(target: number, dt: number) {
@@ -75,7 +77,7 @@ class Spring {
 const INK = 0x3a3036;
 
 /** Facing turn: eased over a fixed duration; never shrinks below a 3/4 squash. */
-class Turn {
+export class Turn {
   private from = 1;
   private to = 1;
   private k = 1;
