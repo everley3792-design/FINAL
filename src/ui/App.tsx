@@ -3,6 +3,8 @@ import { game } from '../game';
 import { Sheet } from './Sheet';
 import type { Weather, Season } from '../core/clock';
 import type { Settings } from '../core/save';
+import { PieMenu } from './PieMenu';
+import { PalsPanel, StatusPanel, swatch } from './Pals';
 
 type Tab = 'home' | 'pals' | 'world' | 'create' | 'daily';
 type Panel = null | 'clock' | 'settings' | 'pals' | 'world' | 'create' | 'daily';
@@ -45,6 +47,9 @@ export function App() {
   const cv = game.clockView.value;
   const st = game.settings.value;
   const migrated = game.migrated.value;
+  const ctlId = game.controlled.value;
+  const ctl = game.roster.value.find((c) => c.id === ctlId);
+  const statusId = game.statusOf.value;
 
   const go = (t: Tab) => {
     game.haptic(6);
@@ -59,9 +64,9 @@ export function App() {
   return (
     <div class="hud">
       {/* top-left: companion capsule */}
-      <button class="chip pal-chip" onClick={() => go('pals')} aria-label="夥伴狀態">
-        <span class="pal-dot" />
-        <span class="pal-name">尚未有夥伴</span>
+      <button class="chip pal-chip" onClick={() => (ctl ? (game.statusOf.value = ctl.id) : go('pals'))} aria-label="夥伴狀態">
+        <span class="pal-dot" style={ctl ? swatch(ctl) : undefined} />
+        <span class="pal-name">{ctl ? ctl.name : '自由觀察'}</span>
         <span class="coin"><Icon d="M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 8v8M9.5 10.5c0-1.1 1.1-2 2.5-2s2.5.9 2.5 2-1.1 1.6-2.5 1.6-2.5.6-2.5 1.7 1.1 2 2.5 2 2.5-.9 2.5-2" />{game.coins.value}</span>
       </button>
 
@@ -85,6 +90,10 @@ export function App() {
         ))}
       </nav>
 
+      <PieMenu />
+      <Sheet open={!!statusId} title="夥伴狀態" onClose={() => (game.statusOf.value = null)}>
+        {statusId && <StatusPanel id={statusId} />}
+      </Sheet>
       <Sheet open={panel === 'clock'} title="時間・天氣・季節" onClose={() => setPanel(null)}>
         <ClockPanel />
       </Sheet>
@@ -92,7 +101,7 @@ export function App() {
         <SettingsPanel st={st} />
       </Sheet>
       <Sheet open={panel === 'pals'} title="夥伴" onClose={close}>
-        <Pending phase="P2–P4" what="角色檔案、創角與出場管理" />
+        <PalsPanel />
       </Sheet>
       <Sheet open={panel === 'world'} title="世界" onClose={close}>
         <Pending phase="P8" what="世界地圖與多地點探索" />

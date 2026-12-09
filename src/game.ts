@@ -6,7 +6,12 @@
 import { signal } from '@preact/signals';
 import { GameClock, type Weather, type Season } from './core/clock';
 import { SaveStore, newDoc, type SaveDoc, type Settings } from './core/save';
-import { applyLegacy, hasLegacyData, readLegacyIDB, readLegacyLocalStorage } from './core/legacy';
+import { applyLegacy, extractBlobs, hasLegacyData, readLegacyIDB, readLegacyLocalStorage } from './core/legacy';
+import { demoCharacters, type CharacterRecord } from './sim/character';
+import { Actor, clearPath, walkable, type Command } from './world/actor';
+import { SpriteRig } from './render/rig';
+import { attachInput } from './render/input';
+import { Texture } from 'pixi.js';
 import { budgetFor } from './core/quality';
 import { Stage } from './render/stage';
 
@@ -25,6 +30,13 @@ export class Game {
   settings = signal<Settings>(this.doc.settings);
   coins = signal(0);
   migrated = signal<string | null>(null);
+  /** Roster snapshot for UI (refreshed on change, not per frame). */
+  roster = signal<CharacterRecord[]>([]);
+  controlled = signal<string | null>(null);
+  /** Open pie menu: which character, anchored at which screen point. */
+  menu = signal<{ id: string; x: number; y: number } | null>(null);
+  /** Character whose quick status sheet is open. */
+  statusOf = signal<string | null>(null);
 
   async boot(worldHost: HTMLElement) {
     let doc = await this.store.load().catch(() => null);
@@ -33,12 +45,16 @@ export class Game {
       const ls = readLegacyLocalStorage();
       const idb = await readLegacyIDB().catch(() => ({}));
       if (hasLegacyData(ls, idb)) {
+        await extractBlobs(idb, (id, b) => this.store.putAsset(id, b)).catch(() => 0);
         applyLegacy(doc, ls, idb);
         await this.store.backup(doc, 'legacy-import').catch(() => {});
         this.migrated.value = `已從舊版匯入 ${Object.keys(ls).length} 組設定、${Object.values(idb).reduce((a, r) => a + r.length, 0)} 筆資料（原資料保留未動）`;
       }
+      // P4 replaces this with the onboarding flow (choose demo / create / import).
+      if (!doc.characters.length) doc.characters = demoCharacters();
       await this.store.write(doc);
     }
+    if (!doc.characters.length) doc.characters = demoCharacters();
     this.doc = doc;
     this.clock.s = doc.clock;
     this.settings.value = { ...doc.settings };
@@ -48,6 +64,11 @@ export class Game {
     const budget = budgetFor(doc.settings);
     await this.stage.init(worldHost, budget);
     this.stage.setReducedMotion(this.reducedMotion());
+    for (const rec of doc.characters) if (rec.onIsland) await this.spawn(rec);
+    this.roster.value = [...doc.characters];
+    this.setControlled(doc.controlled, false);
+    this.bindInput();
+    let persistTick = 0;
 
     // UI clock refresh: once per real second is enough (text changes once per game minute).
     let lastKey = '';
@@ -59,11 +80,90 @@ export class Game {
         this.clockView.value = v;
         this.stage.setWeather(v.weather);
       }
+      if (++persistTick % 15 === 0) {
+        this.stage.actors.forEach((a) => a.persist());
+        this.save();
+      }
     }, 1000);
 
-    const flush = () => void this.store.flush();
+    const flush = () => {
+      this.stage.actors.forEach((a) => a.persist());
+      this.store.schedule(this.doc, 0);
+      void this.store.flush();
+    };
     document.addEventListener('visibilitychange', () => document.hidden && flush());
     window.addEventListener('pagehide', flush);
+  }
+
+  // ---------------------------------------------------------- characters
+
+  private async spawn(rec: CharacterRecord) {
+    let rig;
+    if (rec.art) {
+      try {
+        const blob = await this.store.getAsset(rec.art.asset);
+        if (blob) rig = new SpriteRig(Texture.from(await createImageBitmap(blob)), rec.art.w, rec.art.h);
+      } catch { /* fall back to the cat rig */ }
+    }
+    this.stage.addActor(new Actor(rec, rig));
+  }
+
+  actor(id: string | null) {
+    return id ? this.stage.actors.find((a) => a.rec.id === id) ?? null : null;
+  }
+
+  setControlled(id: string | null, haptic = true) {
+    if (id && !this.actor(id)) id = null;
+    this.doc.controlled = id;
+    this.controlled.value = id;
+    for (const a of this.stage.actors) {
+      a.controlled = a.rec.id === id;
+      a.selected = a.controlled;
+    }
+    this.stage.cam.followId = id;
+    if (haptic) this.haptic(10);
+    this.save();
+  }
+
+  command(id: string, c: Command) {
+    const a = this.actor(id);
+    if (a) a.command(c);
+    this.menu.value = null;
+  }
+
+  private bindInput() {
+    const st = this.stage;
+    attachInput(st.app.canvas, {
+      pickActor: (x, y) => st.pickActor(x, y)?.rec.id ?? null,
+      onActorTap: (id, x, y) => {
+        // Sims-style: tap = select & take control + open the pie menu.
+        if (this.controlled.value !== id) this.setControlled(id);
+        const a = this.actor(id);
+        if (a && a.body !== 'sleep') { a.command({ k: 'wave' }); }
+        const p = a ? st.toScreen(a.x, a.y - 40 * (a.rec.scale || 1)) : { x, y };
+        this.menu.value = { id, x: p.x, y: p.y };
+        this.haptic(8);
+      },
+      onPet: (id, dy) => {
+        this.menu.value = null;
+        this.actor(id)?.petStroke(dy);
+        if (Math.random() < 0.15) this.haptic(4);
+      },
+      onPetEnd: () => {},
+      onGroundTap: (x, y) => {
+        if (this.menu.value) { this.menu.value = null; return; }
+        const a = this.actor(this.controlled.value);
+        if (!a) return;
+        const p = st.toIsland(x, y);
+        if (!walkable(p.x, p.y)) { a.command({ k: 'hop' }); return; }
+        a.command({ k: 'walk', x: p.x, y: p.y });
+        if (!clearPath(a.x, a.y, p.x, p.y)) a.say('嗯……那邊好像過不去？', 2);
+      },
+      pan: (dx, dy) => { this.menu.value = null; st.pan(dx, dy); },
+      zoom: (f, x, y) => { this.menu.value = null; st.zoomAt(f, x, y); },
+      // Never move the camera under the player's finger.
+      onAnyPointer: () => { st.cam.userAt = performance.now(); },
+    });
   }
 
   save() {

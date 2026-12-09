@@ -8,6 +8,7 @@
  * separate `assets` store keyed by id and are referenced from the document.
  */
 import { ClockState, defaultClock } from './clock';
+import type { CharacterRecord } from '../sim/character';
 
 export const SAVE_VERSION = 4;
 const DB_NAME = 'ocs4';
@@ -37,8 +38,9 @@ export interface SaveDoc {
   settings: Settings;
   ledger: Ledger;
   inventory: Record<string, number>;
-  /** Characters, world, relationships etc. are added by later phases. */
-  characters: unknown[];
+  characters: CharacterRecord[];
+  /** Character the player currently controls (null = everyone autonomous). */
+  controlled: string | null;
   /** Untouched snapshot of v3.x data, kept so nothing is ever lost. */
   legacy?: { importedAt: number; localStorage: Record<string, unknown>; idb: Record<string, unknown[]> };
 }
@@ -61,6 +63,7 @@ export const newDoc = (now = Date.now()): SaveDoc => ({
   ledger: { coins: 100, receipts: [], log: [] },
   inventory: {},
   characters: [],
+  controlled: null,
 });
 
 /** Migration chain: each step upgrades doc.version by one. */
@@ -155,6 +158,25 @@ export class SaveStore {
     const d = this.pending;
     this.pending = undefined;
     if (d) await this.write(d);
+  }
+
+  async putAsset(id: string, blob: Blob): Promise<void> {
+    const db = await this.conn;
+    await new Promise<void>((res, rej) => {
+      const tx = db.transaction('assets', 'readwrite');
+      tx.objectStore('assets').put(blob, id);
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  }
+
+  async getAsset(id: string): Promise<Blob | undefined> {
+    const db = await this.conn;
+    return new Promise((res, rej) => {
+      const r = db.transaction('assets', 'readonly').objectStore('assets').get(id);
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
   }
 
   async backup(doc: SaveDoc, label: string) {

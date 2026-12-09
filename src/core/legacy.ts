@@ -7,6 +7,7 @@
  * the raw snapshot stays for anything not yet mapped.
  */
 import type { SaveDoc } from './save';
+import { charactersFromLegacy } from '../sim/character';
 
 const LS_PREFIX = 'ocs.';
 const LEGACY_DBS: [name: string, stores: string[]][] = [
@@ -75,6 +76,36 @@ export async function readLegacyIDB(idb: IDBFactory = indexedDB): Promise<Record
   return out;
 }
 
+/**
+ * Blobs cannot live in the JSON save document. Move every Blob found in the
+ * legacy rows into the asset store and leave `{ $asset: id }` in its place.
+ */
+export async function extractBlobs(
+  idb: Record<string, unknown[]>,
+  put: (id: string, b: Blob) => Promise<void>,
+): Promise<number> {
+  let n = 0;
+  const walk = async (v: any, path: string): Promise<any> => {
+    if (typeof Blob !== 'undefined' && v instanceof Blob) {
+      const id = 'legacy/' + path;
+      await put(id, v);
+      n++;
+      return { $asset: id, type: v.type, size: v.size };
+    }
+    if (Array.isArray(v)) return Promise.all(v.map((x, i) => walk(x, `${path}/${i}`)));
+    if (v && typeof v === 'object') {
+      const o: any = {};
+      for (const [k, x] of Object.entries(v)) o[k] = await walk(x, `${path}/${k}`);
+      return o;
+    }
+    return v;
+  };
+  for (const [store, rows] of Object.entries(idb)) {
+    idb[store] = await Promise.all(rows.map((r: any, i) => walk(r, `${store}/${r && typeof r.id === 'string' ? r.id : i}`)));
+  }
+  return n;
+}
+
 export function hasLegacyData(ls: Record<string, unknown>, idb: Record<string, unknown[]>) {
   return Object.keys(ls).length > 0 || Object.keys(idb).length > 0;
 }
@@ -88,6 +119,7 @@ export function applyLegacy(doc: SaveDoc, ls: Record<string, unknown>, idb: Reco
   const cfg = ls['ocs.v1'] as { theme?: string; haptics?: boolean } | undefined;
   if (cfg?.theme === 'light' || cfg?.theme === 'dark' || cfg?.theme === 'system') doc.settings.theme = cfg.theme;
   if (typeof cfg?.haptics === 'boolean') doc.settings.haptics = cfg.haptics;
+  doc.characters = charactersFromLegacy(ls as any, idb as any);
   // A legacy player has already been through onboarding.
   doc.firstRunDone = true;
 }
