@@ -33,7 +33,7 @@ export type Command = (
   | { k: 'wave' }
   | { k: 'pet' }
   /** hold a body pose for `dur` seconds (Infinity = until replaced) */
-  | { k: 'act'; body: Body; face?: Face; dur: number; facing?: 1 | -1; lookAt?: string }
+  | { k: 'act'; body: Body; face?: Face; dur: number; facing?: 1 | -1; lookAt?: string; elev?: number }
   /** go through the house door (fade out at one side, appear at the other) */
   | { k: 'enter' }
   | { k: 'exit' }
@@ -76,8 +76,12 @@ export class Actor {
   lastEnd: { tag?: string; ok: boolean } = { ok: true };
   culled = false;
   speedMul = 1;
+  /** height above the floor (resting on a bed or cushion) */
+  elev = 0;
   /** sticky expression set by the sim (sad, grumpy, …) when nothing else overrides */
   baseFace: Face = 'normal';
+  /** face shown while being petted ('shy' for bashful characters) */
+  petFace: Face = 'happy';
   private fade = 1;
   private stroke = 0;
   private petMeter = 0;
@@ -220,6 +224,8 @@ export class Actor {
     const c = this.cur;
     this.timer += dt;
     let crossing = false;
+    const elevTo = c?.k === 'act' ? c.elev ?? 0 : 0;
+    this.elev += (elevTo - this.elev) * Math.min(1, dt * 5);
 
     if (c) {
       switch (c.k) {
@@ -236,7 +242,7 @@ export class Actor {
         case 'wave': this.body = 'wave'; this.face = 'happy'; if (this.timer > 1.6) { this.face = this.baseFace; this.end(); } break;
         case 'sit': this.body = 'sit'; if (this.timer > (c.dur ?? 8)) this.end(); break;
         case 'sleep': this.body = 'sleep'; if (this.timer > (c.dur ?? 40)) { this.wake(); } break;
-        case 'pet': this.body = 'pet'; if (this.timer > 1.1) { this.end(); this.face = 'happy'; this.thinkIn = 1.5; } break;
+        case 'pet': this.body = 'pet'; this.face = this.petFace; if (this.timer > 1.1) { this.end(); this.thinkIn = 1.5; } break;
         case 'act': {
           this.body = c.body;
           if (c.face) this.face = c.face;
@@ -310,7 +316,7 @@ export class Actor {
   }
 
   private syncView() {
-    this.view.position.set(this.x, this.y);
+    this.view.position.set(this.x, this.y - this.elev);
     this.view.scale.set((this.rec.scale || 1) * persp(this.y, this.place));
     this.view.zIndex = this.y;
   }

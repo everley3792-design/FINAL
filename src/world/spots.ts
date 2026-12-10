@@ -16,7 +16,7 @@ export interface Spot {
   name: string;
   place: Place;
   /** where a character stands/sits to use it (several = capacity) */
-  use: { x: number; y: number; face: 1 | -1 }[];
+  use: { x: number; y: number; face: 1 | -1; elev?: number }[];
 }
 
 export const SPOTS: Spot[] = [

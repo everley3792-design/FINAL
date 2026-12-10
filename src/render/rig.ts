@@ -18,7 +18,7 @@ import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import type { Look } from '../sim/character';
 
 export type Body = 'idle' | 'walk' | 'sit' | 'sleep' | 'pet' | 'hop' | 'wave' | 'eat' | 'busy' | 'gaze';
-export type Face = 'normal' | 'happy' | 'closed' | 'surprised' | 'sad' | 'grumpy';
+export type Face = 'normal' | 'happy' | 'closed' | 'surprised' | 'sad' | 'grumpy' | 'shy';
 
 export interface Pose {
   body: Body;

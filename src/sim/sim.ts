@@ -74,6 +74,7 @@ export class Sim {
     a.brain = (x) => this.decide(x);
     a.onPetted = (x) => this.petted(x);
     a.rig.setGait?.(gaitParams(c.pers.quirks));
+    a.petFace = bashful(c) ? 'shy' : 'happy';
   }
 
   life(id: string) { return this.doc.chars[id]; }
@@ -218,7 +219,7 @@ export class Sim {
     const tag = `${def.id}#${++this.seq}`;
     const secs = def.secs[0] + Math.random() * (def.secs[1] - def.secs[0]);
     const now = this.clock.now();
-    let x = a.x, y = a.y, face: 1 | -1 | undefined;
+    let x = a.x, y = a.y, face: 1 | -1 | undefined, elev: number | undefined;
 
     if (def.at === 'partner') {
       const p = this.actors().find((o) => o.rec.id === ch.partner);
@@ -231,7 +232,9 @@ export class Sim {
       if (!walkable(x, y, p.place)) { x = p.x - side * 30; }
       pc.act = { id: def.id, phase: 'do', spot: 'partner', x: p.x, y: p.y, startAt: now, endAt: 0, partner: a.rec.id, by };
       this.runs.set(p.rec.id, { tag: 'resp:' + tag, started: now, doing: now, secs: secs + 20, resp: true });
-      p.plan([{ k: 'act', body: def.social === 'play' ? 'hop' : 'idle', face: def.social === 'care' ? 'normal' : undefined, dur: secs + 20, lookAt: a.rec.id, tag: 'resp:' + tag }]);
+      // a bashful character meeting someone they barely know goes pink
+      const timid = bashful(pc) && rel(this.doc, a.rec.id, p.rec.id).fam < 0.35;
+      p.plan([{ k: 'act', body: def.social === 'play' ? 'hop' : 'idle', face: def.social === 'care' ? 'normal' : timid ? 'shy' : undefined, dur: secs + 20, lookAt: a.rec.id, tag: 'resp:' + tag }]);
       p.emote(def.social === 'care' ? '🥹' : '❗');
       a.plan([
         { k: 'walk', x, y, tag },
@@ -244,11 +247,11 @@ export class Sim {
         const sp = SPOT.get(def.at)!;
         const used = new Set(Object.values(this.doc.chars).filter((o) => o !== c && o.act?.spot === def.at).map((o) => `${o.act!.x},${o.act!.y}`));
         const slot = sp.use.find((u) => !used.has(`${u.x},${u.y}`)) ?? sp.use[0];
-        x = slot.x; y = slot.y; face = slot.face;
+        x = slot.x; y = slot.y; face = slot.face; elev = slot.elev;
       }
       const cmds = this.route(a, place, tag);
       if (cmds.length || Math.hypot(x - a.x, y - a.y) > 4) cmds.push({ k: 'walk', x, y, tag });
-      cmds.push({ k: 'act', body: def.body, face: def.face, dur: def.untilHour ? Infinity : secs, facing: face, tag });
+      cmds.push({ k: 'act', body: def.body, face: def.face, dur: def.untilHour ? Infinity : secs, facing: face, elev, tag });
       a.plan(cmds);
     }
 
@@ -428,7 +431,7 @@ export class Sim {
     c.needs.social = clamp(c.needs.social + 0.06);
     c.needs.comfort = clamp(c.needs.comfort + 0.04);
     c.counters.petted = (c.counters.petted ?? 0) + 1;
-    if (c.counters.petted % 8 === 1) this.journal({ t: now, who: [a.rec.id], text: shy ? `你摸了摸${a.rec.name}，他嚇了一跳，然後又湊了過來。` : `你摸了摸${a.rec.name}，他舒服得瞇起了眼睛。`, sfx: '呼嚕呼嚕' });
+    if (c.counters.petted % 8 === 1) this.journal({ t: now, who: [a.rec.id], text: shy ? `你摸了摸${a.rec.name}，牠嚇了一跳，然後又湊了過來。` : bashful(c) ? `你摸了摸${a.rec.name}，牠害羞得把臉埋起來，尾巴卻搖個不停。` : `你摸了摸${a.rec.name}，牠舒服得瞇起了眼睛。`, sfx: '呼嚕呼嚕' });
   }
 
   // ---------------------------------------------------------------- daily & offline
@@ -539,4 +542,9 @@ export function compatibility(a: CharLife, b: CharLife): number {
   const sim = 1 - d / keys.length;
   const warm = (a.pers.dims.empathy + b.pers.dims.empathy) / 2;
   return Math.max(0, Math.min(1, sim * 0.7 + warm * 0.3));
+}
+
+/** Shy, touch-shy or timid characters blush instead of beaming. */
+export function bashful(c: CharLife) {
+  return c.pers.traits.some((t) => t === 'shy' || t === 'touchshy' || t === 'timid');
 }

@@ -1,5 +1,5 @@
 // Performance & stability budget for the built single-file game.
-// Usage: npm run build && npm run perf   (optional: --shots to save screenshots)
+// Usage: npm run build && npm run perf   (optional: --shots to save screenshots, --cpu=4 to throttle the CPU)
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright'); // preinstalled globally or as devDependency
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,9 @@ const shots = process.argv.includes('--shots');
 const outDir = process.env.SHOT_DIR || path.join(root, 'shots');
 (await import('node:fs')).mkdirSync(outDir, { recursive: true });
 
-const BUDGET = { longFramePct: 5, domNodes: 800, idleMutationsPerFrame: 0.2 };
+const cpu = Number((process.argv.find((a) => a.startsWith('--cpu=')) ?? '--cpu=1').slice(6)) || 1;
+// plan §acceptance: under 4× CPU throttling the home screen keeps long frames < 2%
+const BUDGET = { longFramePct: cpu > 1 ? 2 : 5, domNodes: 800, idleMutationsPerFrame: 0.2 };
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 412, height: 900 }, hasTouch: true, isMobile: true });
@@ -25,6 +27,11 @@ await page.waitForFunction(() => window.OCS && document.querySelector('.bottom-n
 await page.waitForFunction(() => window.OCS.ready, null, { timeout: 30000 });
 const bootMs = Date.now() - t0;
 await page.waitForTimeout(1500);
+if (cpu > 1) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu });
+  await page.waitForTimeout(1500);
+}
 
 const stats = await page.evaluate(() => new Promise((res) => {
   let muts = 0, frames = 0, long = 0, last = performance.now(), worst = 0;
@@ -56,6 +63,7 @@ if (shots) {
 }
 
 const result = {
+  cpu,
   bootMs,
   ...stats,
   longFramePct: +longPct.toFixed(1),

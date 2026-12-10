@@ -56,7 +56,7 @@ export class Preview {
   perform(a: Act, secs = 1.6) {
     const map: Record<Act, [Body, Face]> = {
       hop: ['hop', 'happy'], wave: ['wave', 'happy'], happy: ['idle', 'happy'], walk: ['walk', 'normal'], gaze: ['gaze', 'normal'],
-      pet: ['pet', 'happy'], sit: ['sit', 'normal'], sleep: ['sleep', 'closed'], shy: ['idle', 'surprised'], grumpy: ['idle', 'grumpy'],
+      pet: ['pet', 'happy'], sit: ['sit', 'normal'], sleep: ['sleep', 'closed'], shy: ['idle', 'shy'], grumpy: ['idle', 'grumpy'],
     };
     [this.pose.body, this.pose.face] = map[a];
     this.actT = secs;

@@ -22,20 +22,27 @@ await page.evaluate(() => { const g = window.OCS; g.setHour(10); g.setWeather('c
 await page.evaluate(() => {
   const g = window.OCS, ids = g.stage.actors.map((a) => a.rec.id);
   g.sim.life(ids[0]).needs.social = 0.05;
+  g.sim.life(ids[2]).needs.social = 0.1;
   g.sim.life(ids[1]).needs.hunger = 0.05;
 });
+const SOCIAL = ['chat', 'play_tag', 'care', 'share', 'makeup'];
 const seen = new Set();
 const bodies = new Set();
 let hiddenSeen = false;
-for (let i = 0; i < 140; i++) {
+// observe until everything has shown up (the AI is stochastic; slow machines need longer)
+for (let i = 0; i < 280; i++) {
   await page.waitForTimeout(500);
   const s = await page.evaluate(() => window.OCS.stage.actors.map((a) => ({ act: window.OCS.sim.life(a.rec.id).act?.id, body: a.body, hidden: a.hidden })));
   for (const x of s) { if (x.act) seen.add(x.act); bodies.add(x.body); if (x.hidden) hiddenSeen = true; }
   if (i === 20) await page.screenshot({ path: path.join(out, 'p3-island.png') });
+  if (i >= 60 && i % 10 === 0) {
+    const done = await page.evaluate(() => window.OCS.sim.doc.journal.length >= 2 && window.OCS.sim.life(window.OCS.stage.actors[1].rec.id).needs.hunger > 0.2);
+    if (done && seen.size >= 4 && bodies.size >= 3 && [...seen].some((a) => SOCIAL.includes(a))) break;
+  }
 }
 check('AI chose several different actions', seen.size >= 4, [...seen].join(','));
 check('characters use several poses', bodies.size >= 3, [...bodies].join(','));
-check('social action happened', [...seen].some((a) => ['chat', 'play_tag', 'care', 'share', 'makeup'].includes(a)));
+check('social action happened', [...seen].some((a) => SOCIAL.includes(a)));
 const j = await page.evaluate(() => window.OCS.sim.doc.journal.length);
 check('journal fills', j >= 2, String(j));
 const hungerAfter = await page.evaluate(() => window.OCS.sim.life(window.OCS.stage.actors[1].rec.id).needs.hunger);

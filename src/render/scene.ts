@@ -17,7 +17,9 @@ import {
 import { rasterSvg, resolveColor, viewBoxOf, type Raster } from './svgtex';
 import { glowTex } from './textures';
 import { LAND, OBSTACLES, persp, walkable, X, Y, GRASS_POLY, type Place } from '../world/space';
-import { HOUSE, HOUSE_ANCHOR, HOUSE_K, HOUSES, themed, type HomeState, type RoomTheme } from '../world/houses';
+import { HOUSE, HOUSE_ANCHOR, HOUSE_K, HOUSES, themed, type HomeState, type HouseKind } from '../world/houses';
+import { roomOf, type RoomLayout, type RoomWall } from '../world/rooms';
+import { SPOT, type SpotId } from '../world/spots';
 
 export type Anim = (t: number, night: number) => void;
 export interface SceneItem extends Container { anim?: Anim }
@@ -364,59 +366,89 @@ export const DEFAULT_HOME: HomeState = { kind: 'cottage', x: X(0.17) + 0, y: Y(0
 
 // ---------------------------------------------------------------- interior
 
-const ROOM_BG = `<svg viewBox="0 520 1000 1260">
-<defs>
- <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6E9D6"/><stop offset="1" stop-color="#EEDCC3"/></linearGradient>
- <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D9B48C"/><stop offset="1" stop-color="#C79C72"/></linearGradient>
- <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#BFE0E6"/><stop offset="1" stop-color="#EAF1DC"/></linearGradient>
- <pattern id="dots" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="3.2" fill="#E7CDB0"/><circle cx="33" cy="33" r="3.2" fill="#E9D3B9"/></pattern>
-</defs>
-<!-- side walls -->
-<path d="M60 520H200V1130L95 1730H60Z" fill="#E6D2B6"/>
-<path d="M940 520H800V1130L905 1730H940Z" fill="#E2CDAF"/>
-<!-- back wall + wallpaper -->
-<rect x="200" y="520" width="600" height="610" fill="url(#wall)"/>
-<rect x="200" y="520" width="600" height="610" fill="url(#dots)" opacity=".55"/>
-<rect x="200" y="960" width="600" height="170" fill="#D9BE9A"/>
-<rect x="200" y="956" width="600" height="10" rx="4" fill="#C9A882"/>
-<path d="M200 1126H800" stroke="#B48E69" stroke-width="6"/>
-<!-- floor planks -->
-<path d="M200 1130H800L905 1730H95Z" fill="url(#floor)"/>
-${Array.from({ length: 9 }, (_, i) => { const t = (i + 1) / 10, y = 1130 + 600 * (t * t * 0.6 + t * 0.4), f = (y - 1130) / 600; return `<path d="M${(200 - 105 * f).toFixed(0)} ${y.toFixed(0)}H${(800 + 105 * f).toFixed(0)}" stroke="#B88B62" stroke-width="2.4" opacity=".45"/>`; }).join('')}
-${Array.from({ length: 7 }, (_, i) => { const x0 = 200 + (i + 1) * 75, x1 = 95 + (i + 1) * 101.25; return `<path d="M${x0} 1130L${x1} 1730" stroke="#B88B62" stroke-width="2" opacity=".28"/>`; }).join('')}
-<path d="M200 1130H800L815 1215H185Z" fill="#8A6648" opacity=".10"/>
-<!-- door (back-left) -->
-<rect x="222" y="900" width="92" height="230" rx="10" fill="#9C7552"/>
-<rect x="232" y="912" width="72" height="210" rx="7" fill="#B98D60"/>
-<rect x="244" y="930" width="48" height="70" rx="6" fill="#D9AE78" opacity=".7"/>
-<circle cx="292" cy="1030" r="5" fill="#F2D287"/>
-<rect x="216" y="1120" width="104" height="10" rx="3" fill="#7A5A3F"/>
-<!-- window (centre) -->
-<rect x="410" y="640" width="190" height="200" rx="14" fill="#9C7552"/>
-<rect x="422" y="652" width="166" height="176" rx="9" fill="url(#sky)"/>
-<path d="M505 652V828M422 740H588" stroke="#9C7552" stroke-width="7"/>
-<path d="M432 662L480 662L432 720Z" fill="#FFFFFF" opacity=".45"/>
-<path d="M398 628Q430 760 410 860L380 860Q400 740 372 628Z" fill="#E7A9A0"/>
-<path d="M612 628Q580 760 600 860L630 860Q610 740 638 628Z" fill="#E7A9A0"/>
-<rect x="366" y="618" width="278" height="12" rx="6" fill="#8A6648"/>
-<rect x="404" y="842" width="202" height="14" rx="5" fill="#C99A6C"/>
-<!-- picture frame -->
-<rect x="660" y="660" width="92" height="74" rx="6" fill="#C49A6C"/><rect x="668" y="668" width="76" height="58" rx="3" fill="#CFE3C4"/>
-<path d="M668 716L694 690L712 708L726 694L744 716V726H668Z" fill="#8FB88A"/><circle cx="730" cy="682" r="6" fill="#F7DB98"/>
-<!-- kitchen counter (back-right) -->
+/** The room shell for a layout: walls, floor, door, windows, kitchen (and stairs / dome ceiling). */
+function roomBg(w: RoomWall): string {
+  const win = w.windows.map(({ x, round }) => round
+    ? `<circle cx="${x}" cy="760" r="74" fill="#9C7552"/><circle cx="${x}" cy="760" r="62" fill="url(#sky)"/>
+<path d="M${x} 698V822M${x - 62} 760H${x + 62}" stroke="#9C7552" stroke-width="7"/><path d="M${x - 40} 716Q${x - 30} 704 ${x - 12} 702L${x - 44} 740Z" fill="#FFFFFF" opacity=".45"/>
+<rect x="${x - 70}" y="836" width="140" height="12" rx="5" fill="#C99A6C"/>`
+    : `<rect x="${x - 95}" y="640" width="190" height="200" rx="14" fill="#9C7552"/>
+<rect x="${x - 83}" y="652" width="166" height="176" rx="9" fill="url(#sky)"/>
+<path d="M${x} 652V828M${x - 83} 740H${x + 83}" stroke="#9C7552" stroke-width="7"/>
+<path d="M${x - 73} 662L${x - 25} 662L${x - 73} 720Z" fill="#FFFFFF" opacity=".45"/>
+<path d="M${x - 107} 628Q${x - 75} 760 ${x - 95} 860L${x - 125} 860Q${x - 105} 740 ${x - 133} 628Z" fill="#E7A9A0"/>
+<path d="M${x + 107} 628Q${x + 75} 760 ${x + 95} 860L${x + 125} 860Q${x + 105} 740 ${x + 133} 628Z" fill="#E7A9A0"/>
+<rect x="${x - 139}" y="618" width="278" height="12" rx="6" fill="#8A6648"/>
+<rect x="${x - 101}" y="842" width="202" height="14" rx="5" fill="#C99A6C"/>`).join('\n');
+  const d = w.door;
+  const k = w.kitchen.x - 630;
+  const kitchen = w.kitchen.hearth
+    ? `<g transform="translate(${k} 0)">
+<path d="M640 1130V940Q640 900 680 900H760Q800 900 800 940V1130Z" fill="#A89C8E"/>
+${[[648, 1100], [700, 1104], [752, 1098], [652, 1050], [744, 1046], [660, 998], [736, 992], [690, 912], [740, 914]].map(([x, y], i) => `<rect x="${x}" y="${y}" width="${40 + (i % 3) * 6}" height="24" rx="9" fill="${i % 2 ? '#B9AE9F' : '#9A8E80'}"/>`).join('')}
+<path d="M672 1130V1012Q672 980 720 980Q768 980 768 1012V1130Z" fill="#3E2E24"/>
+<path d="M690 1130Q700 1080 720 1060Q740 1080 750 1130Z" fill="#F2A65A"/><path d="M704 1130Q710 1098 720 1088Q730 1098 736 1130Z" fill="#FBD98A"/>
+<path d="M694 1030H746V1050Q746 1070 720 1070Q694 1070 694 1050Z" fill="#4A4F55"/><rect x="690" y="1024" width="60" height="8" rx="4" fill="#5E6A72"/>
+<rect x="632" y="890" width="176" height="14" rx="6" fill="#8A6648"/>
+<circle cx="664" cy="878" r="11" fill="#F2B9B9"/><rect x="690" y="866" width="18" height="24" rx="4" fill="#B9CFDF"/><rect x="740" y="870" width="24" height="20" rx="4" fill="#F7DB98"/>
+</g>`
+    : `<g transform="translate(${k} 0)">
 <rect x="640" y="960" width="160" height="170" fill="#E9DCC6"/>
 <rect x="630" y="946" width="176" height="20" rx="6" fill="#C49A6C"/>
 <rect x="652" y="986" width="62" height="120" rx="6" fill="#DCCBB0"/><rect x="726" y="986" width="62" height="120" rx="6" fill="#DCCBB0"/>
 <circle cx="704" cy="1046" r="4" fill="#9C7552"/><circle cx="736" cy="1046" r="4" fill="#9C7552"/>
 <rect x="660" y="930" width="58" height="16" rx="5" fill="#5E6A72"/>
 <path d="M738 946C738 916 788 916 788 946Z" fill="#E88A74"/><path d="M786 928Q800 922 802 934" stroke="#E88A74" stroke-width="5" fill="none" stroke-linecap="round"/>
-<rect x="650" y="820" width="140" height="10" rx="4" fill="#B98D60"/>
-<circle cx="672" cy="808" r="12" fill="#F2B9B9"/><rect x="700" y="794" width="20" height="26" rx="4" fill="#B9CFDF"/><rect x="730" y="800" width="26" height="20" rx="4" fill="#F7DB98"/>
-<!-- rug (flat) -->
-<ellipse cx="505" cy="1460" rx="250" ry="92" fill="#E7B9A8"/>
-<ellipse cx="505" cy="1460" rx="222" ry="78" fill="none" stroke="#FFF4E6" stroke-width="6" stroke-dasharray="14 12" opacity=".8"/>
-<ellipse cx="505" cy="1460" rx="150" ry="50" fill="#F2CFC0"/>
+<rect x="650" y="880" width="140" height="10" rx="4" fill="#B98D60"/>
+<circle cx="672" cy="868" r="12" fill="#F2B9B9"/><rect x="700" y="854" width="20" height="26" rx="4" fill="#B9CFDF"/><rect x="730" y="860" width="26" height="20" rx="4" fill="#F7DB98"/>
+</g>`;
+  const picture = w.picture === undefined ? '' : `<g transform="translate(${w.picture - 660} 0)">
+<rect x="660" y="660" width="92" height="74" rx="6" fill="#C49A6C"/><rect x="668" y="668" width="76" height="58" rx="3" fill="#CFE3C4"/>
+<path d="M668 716L694 690L712 708L726 694L744 716V726H668Z" fill="#8FB88A"/><circle cx="730" cy="682" r="6" fill="#F7DB98"/></g>`;
+  // stairs up the back-right wall to a little landing
+  const stairs = !w.stairs ? '' : `<rect x="720" y="690" width="80" height="150" rx="8" fill="#9C7552"/><rect x="730" y="702" width="64" height="138" rx="5" fill="#6E5139"/>
+<rect x="640" y="836" width="160" height="14" rx="4" fill="#8A6648"/>
+${Array.from({ length: 7 }, (_, i) => { const y = 1130 - (i + 1) * 40, x = 640 + i * 22; return `<rect x="${x}" y="${y}" width="${800 - x}" height="40" fill="${i % 2 ? '#C9A27A' : '#BE966E'}"/><rect x="${x}" y="${y}" width="${800 - x}" height="7" fill="#D9B48C"/>`; }).join('')}
+<path d="M636 1130L790 850" stroke="#8A6648" stroke-width="7" stroke-linecap="round"/>
+${[0, 1, 2, 3, 4, 5].map((i) => `<path d="M${644 + i * 26} ${1116 - i * 47}V${1076 - i * 47}" stroke="#8A6648" stroke-width="4"/>`).join('')}`;
+  // the moss dome: everything outside an arch is the dark roof
+  const dome = !w.dome ? '' : `<path d="M30 500H970V1140H944Q944 560 500 560Q56 560 56 1140H30Z" fill="#3A2C22"/>
+<path d="M56 1140Q56 560 500 560Q944 560 944 1140" fill="none" stroke="#8A6648" stroke-width="16"/>
+<path d="M500 560V600" stroke="#8A6648" stroke-width="10"/><circle cx="500" cy="616" r="16" fill="#F7E3B5"/>`;
+  const [rx, ry, rw] = w.rug;
+  return `<svg viewBox="0 520 1000 1260">
+<defs>
+ <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6E9D6"/><stop offset="1" stop-color="#EEDCC3"/></linearGradient>
+ <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D9B48C"/><stop offset="1" stop-color="#C79C72"/></linearGradient>
+ <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#BFE0E6"/><stop offset="1" stop-color="#EAF1DC"/></linearGradient>
+ <pattern id="dots" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="3.2" fill="#E7CDB0"/><circle cx="33" cy="33" r="3.2" fill="#E9D3B9"/></pattern>
+</defs>
+<path d="M60 520H200V1130L95 1730H60Z" fill="#E6D2B6"/>
+<path d="M940 520H800V1130L905 1730H940Z" fill="#E2CDAF"/>
+<rect x="200" y="520" width="600" height="610" fill="url(#wall)"/>
+<rect x="200" y="520" width="600" height="610" fill="url(#dots)" opacity=".55"/>
+<rect x="200" y="960" width="600" height="170" fill="#D9BE9A"/>
+<rect x="200" y="956" width="600" height="10" rx="4" fill="#C9A882"/>
+<path d="M200 1126H800" stroke="#B48E69" stroke-width="6"/>
+<path d="M200 1130H800L905 1730H95Z" fill="url(#floor)"/>
+${Array.from({ length: 9 }, (_, i) => { const t = (i + 1) / 10, y = 1130 + 600 * (t * t * 0.6 + t * 0.4), f = (y - 1130) / 600; return `<path d="M${(200 - 105 * f).toFixed(0)} ${y.toFixed(0)}H${(800 + 105 * f).toFixed(0)}" stroke="#B88B62" stroke-width="2.4" opacity=".45"/>`; }).join('')}
+${Array.from({ length: 7 }, (_, i) => { const x0 = 200 + (i + 1) * 75, x1 = 95 + (i + 1) * 101.25; return `<path d="M${x0} 1130L${x1} 1730" stroke="#B88B62" stroke-width="2" opacity=".28"/>`; }).join('')}
+<path d="M200 1130H800L815 1215H185Z" fill="#8A6648" opacity=".10"/>
+<rect x="${d}" y="900" width="92" height="230" rx="10" fill="#9C7552"/>
+<rect x="${d + 10}" y="912" width="72" height="210" rx="7" fill="#B98D60"/>
+<rect x="${d + 22}" y="930" width="48" height="70" rx="6" fill="#D9AE78" opacity=".7"/>
+<circle cx="${d + 70}" cy="1030" r="5" fill="#F2D287"/>
+<rect x="${d - 6}" y="1120" width="104" height="10" rx="3" fill="#7A5A3F"/>
+${win}
+${picture}
+${kitchen}
+${stairs}
+${dome}
+<ellipse cx="${rx}" cy="${ry}" rx="${rw}" ry="${(rw * 0.37).toFixed(0)}" fill="#E7B9A8"/>
+<ellipse cx="${rx}" cy="${ry}" rx="${rw - 28}" ry="${(rw * 0.37 - 14).toFixed(0)}" fill="none" stroke="#FFF4E6" stroke-width="6" stroke-dasharray="14 12" opacity=".8"/>
+<ellipse cx="${rx}" cy="${ry}" rx="${(rw * 0.6).toFixed(0)}" ry="${(rw * 0.2).toFixed(0)}" fill="#F2CFC0"/>
 </svg>`;
+}
 
 const BED = `<svg viewBox="0 0 300 170">
 <ellipse cx="150" cy="160" rx="140" ry="12" fill="#5B4632" opacity=".16"/>
@@ -481,59 +513,97 @@ const LAMP = `<svg viewBox="0 0 80 230">
 <path d="M12 64L24 10H56L68 64Z" fill="#F7E3B5"/><path d="M40 10H56L68 64H40Z" fill="#EBCF94"/>
 </svg>`;
 
-export interface Interior { bg: Container; items: SceneItem[]; lampGlow: Sprite; windowGlow: Sprite; nightGlass: Graphics }
+/** wooden bath barrel (dome house): back half + water, front half drawn over the bather */
+const BARREL_BACK = `<svg viewBox="0 0 220 190">
+<ellipse cx="110" cy="92" rx="92" ry="26" fill="#8A6648"/>
+<ellipse cx="110" cy="96" rx="80" ry="19" fill="#BFE6F0"/>
+<path d="M60 18Q78 8 92 20" stroke="#B9C3C8" stroke-width="6" fill="none" stroke-linecap="round"/>
+</svg>`;
+const BARREL_FRONT = `<svg viewBox="0 0 220 190">
+<ellipse cx="110" cy="180" rx="96" ry="9" fill="#4C5C64" opacity=".16"/>
+<path d="M18 96H202L194 160Q190 178 160 178H60Q30 178 26 160Z" fill="#B98D60"/>
+${[46, 82, 118, 154].map((x) => `<path d="M${x} 98L${x + 2} 176" stroke="#9C7552" stroke-width="3" opacity=".7"/>`).join('')}
+<path d="M22 118H198M24 150H196" stroke="#5E6A72" stroke-width="7"/>
+<path d="M18 96H202" stroke="#9C7552" stroke-width="8" stroke-linecap="round"/>
+${[[48, 92], [74, 86], [140, 90], [166, 86], [110, 94]].map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${8 + (i % 3) * 3}" fill="#FFFFFF" opacity=".95"/>`).join('')}
+</svg>`;
 
-export async function buildInterior(px: number, theme?: RoomTheme): Promise<Interior> {
+export interface Interior { bg: Container; items: SceneItem[]; lampGlow: Sprite; windowGlow: Sprite[]; nightGlass: Graphics }
+
+/** Point the indoor use-spots at a layout (spots are shared objects the sim reads live). */
+export function applyRoomSpots(layout: RoomLayout) {
+  for (const [id, uses] of Object.entries(layout.spots)) {
+    const sp = SPOT.get(id as SpotId);
+    if (sp && uses) sp.use.splice(0, sp.use.length, ...uses.map((x) => ({ ...x })));
+  }
+}
+
+export async function buildInterior(px: number, kind: HouseKind = 'cottage'): Promise<Interior> {
+  const layout = roomOf(kind), w = layout.wall;
+  const theme = HOUSE.get(kind)?.theme;
   const bg = new Container();
   const items: SceneItem[] = [];
   const room = (svg: string) => (theme ? themed(svg, theme) : svg);
-  const bgR = await rasterSvg(room(ROOM_BG), Math.min(3, px));
+  const bgR = await rasterSvg(room(roomBg(w)), Math.min(3, px));
   if (bgR) {
     const s = new Sprite(bgR.tex);
     s.scale.set(1 / bgR.scale);
     s.position.set(bgR.x, bgR.y);
     bg.addChild(s);
   }
-  const at = async (svg: string, x: number, y: number, w: number, z?: number) => {
-    const it = await svgObject(room(svg), x, y, w, px, {});
+  const at = async (svg: string, x: number, y: number, wd: number, z?: number, flip?: boolean) => {
+    const it = await svgObject(room(svg), x, y, wd, px, { flip });
     if (z !== undefined) it.zIndex = z;
     items.push(it);
     return it;
   };
-  await Promise.all([
-    at(BED, 470, 1205, 370, 1190),
-    at(TABLE, 505, 1440, 250),
-    at(TUB_BACK, 770, 1600, 290, 1590),
-    at(TUB_FRONT, 770, 1600, 290, 1640),
-    at(SHELF, 165, 1425, 120),
-    at(LAMP, 140, 1690, 80),
-    at(PLANT, 860, 1330, 90),
-    at(CUSHION, 690, 1362, 190, -100000 + 1362),
-  ]);
-  OBSTACLES.push(
-    { x: 505, y: 1430, rx: 95, ry: 26, place: 'home' },
-    { x: 165, y: 1418, rx: 52, ry: 14, place: 'home' },
-    { x: 860, y: 1324, rx: 34, ry: 12, place: 'home' },
-    { x: 140, y: 1686, rx: 22, ry: 8, place: 'home' },
-  );
+  await Promise.all(layout.furniture.map(([f, x, y, wd, flip]) => {
+    switch (f) {
+      // the bed sits a little behind its sleepers
+      case 'bed': return at(BED, x, y, wd, y - 15, flip);
+      case 'table': return at(TABLE, x, y, wd);
+      case 'tub': return Promise.all([at(TUB_BACK, x, y, wd, y - 10, flip), at(TUB_FRONT, x, y, wd, y + 40, flip)]);
+      case 'barrel': return Promise.all([at(BARREL_BACK, x, y, wd, y - 10), at(BARREL_FRONT, x, y, wd, y + 40)]);
+      case 'shelf': return at(SHELF, x, y, wd, undefined, flip);
+      case 'lamp': return at(LAMP, x, y, wd);
+      case 'plant': return at(PLANT, x, y, wd);
+      // flat on the floor: under whoever sleeps on it
+      case 'cushion': return at(CUSHION, x, y, wd, -100000 + y);
+    }
+  }));
+  for (const o of layout.obstacles) OBSTACLES.push({ ...o, place: 'home' });
+  applyRoomSpots(layout);
+
+  const lamp = layout.furniture.find((f) => f[0] === 'lamp');
   const lampGlow = new Sprite(glowTex());
   lampGlow.anchor.set(0.5);
   lampGlow.tint = 0xffd890;
   lampGlow.blendMode = 'add';
   lampGlow.scale.set(2.6);
-  lampGlow.position.set(150, 1505);
+  lampGlow.position.set(lamp ? lamp[1] + 10 : 150, lamp ? lamp[2] - 185 : 1505);
   bg.addChild(lampGlow);
-  const windowGlow = new Sprite(glowTex());
-  windowGlow.anchor.set(0.5);
-  windowGlow.tint = 0xfff4d8;
-  windowGlow.blendMode = 'add';
-  windowGlow.scale.set(7, 5);
-  windowGlow.position.set(505, 760);
-  bg.addChild(windowGlow);
-  // the window glass goes deep blue at night (with a few stars)
-  const nightGlass = new Graphics().roundRect(422, 652, 166, 176, 9).fill(0x26345a);
-  for (const [sx, sy] of [[446, 680], [540, 700], [470, 790], [565, 770], [520, 672]]) nightGlass.circle(sx, sy, 2.2).fill({ color: 0xfff4d0, alpha: 0.9 });
-  nightGlass.moveTo(505, 652).lineTo(505, 828).moveTo(422, 740).lineTo(588, 740).stroke({ color: 0x9c7552, width: 7 });
+  const windowGlow = w.windows.map(({ x, round }) => {
+    const g = new Sprite(glowTex());
+    g.anchor.set(0.5);
+    g.tint = 0xfff4d8;
+    g.blendMode = 'add';
+    g.scale.set(round ? 4.4 : 7, round ? 4.4 : 5);
+    g.position.set(x, 760);
+    bg.addChild(g);
+    return g;
+  });
+  // window glass goes deep blue at night (with a few stars)
+  const nightGlass = new Graphics();
+  for (const { x, round } of w.windows) {
+    if (round) nightGlass.circle(x, 760, 62).fill(0x26345a);
+    else nightGlass.roundRect(x - 83, 652, 166, 176, 9).fill(0x26345a);
+    for (const [sx, sy] of [[-50, -70], [35, -50], [-25, 30], [50, 10], [10, -80]]) {
+      if (round && Math.hypot(sx, sy) > 56) continue;
+      nightGlass.circle(x + sx, 750 + sy, 2.2).fill({ color: 0xfff4d0, alpha: 0.9 });
+    }
+    if (round) nightGlass.moveTo(x, 698).lineTo(x, 822).moveTo(x - 62, 760).lineTo(x + 62, 760).stroke({ color: 0x9c7552, width: 7 });
+    else nightGlass.moveTo(x, 652).lineTo(x, 828).moveTo(x - 83, 740).lineTo(x + 83, 740).stroke({ color: 0x9c7552, width: 7 });
+  }
   nightGlass.alpha = 0;
   bg.addChildAt(nightGlass, 1);
   return { bg, items, lampGlow, windowGlow, nightGlass };

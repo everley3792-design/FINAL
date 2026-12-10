@@ -67,3 +67,34 @@ describe('houses', () => {
     expect(moved.door.x - g.door.x).toBeCloseTo(100);
   });
 });
+
+describe('room layouts', () => {
+  it('every indoor spot is walkable and reachable from the door, in every house', async () => {
+    const { ROOMS } = await import('../src/world/rooms');
+    const { OBSTACLES } = await import('../src/world/space');
+    // the actor's movement: head for the target, slide along whatever blocks one axis
+    const slideTo = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+      let { x, y } = a;
+      for (let i = 0; i < 600; i++) {
+        const d = Math.hypot(b.x - x, b.y - y);
+        if (d < 12) return true;
+        const nx = x + ((b.x - x) / d) * 6, ny = y + ((b.y - y) / d) * 6;
+        if (walkable(nx, ny, 'home')) { x = nx; y = ny; } else if (walkable(nx, y, 'home')) x = nx; else if (walkable(x, ny, 'home')) y = ny; else return false;
+      }
+      return false;
+    };
+    for (const [kind, room] of Object.entries(ROOMS)) {
+      const keep = OBSTACLES.splice(0, OBSTACLES.length);
+      OBSTACLES.push(...room.obstacles.map((o) => ({ ...o, place: 'home' as const })));
+      const door = room.spots.idoor![0];
+      for (const [id, uses] of Object.entries(room.spots)) {
+        for (const p of uses!) {
+          expect(walkable(p.x, p.y, 'home'), `${kind}.${id} walkable`).toBe(true);
+          expect(slideTo(door, p), `${kind}.${id} ${p.x},${p.y} reachable`).toBe(true);
+        }
+      }
+      expect(room.spots.bed!.length).toBeGreaterThanOrEqual(4);
+      OBSTACLES.splice(0, OBSTACLES.length, ...keep);
+    }
+  });
+});

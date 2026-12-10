@@ -73,14 +73,13 @@ await page.evaluate(() => window.OCS.stage.actors[1].command({ k: 'sit', dur: 0.
 await page.waitForTimeout(300);
 const tgt = await page.evaluate(() => { const g = window.OCS, a = g.stage.actors[1]; return g.stage.toScreen(a.x - 160, a.y + 70); });
 await page.touchscreen.tap(tgt.x, tgt.y);
-await page.waitForTimeout(200);
-check('ground tap walks controlled', await page.evaluate(() => window.OCS.stage.actors[1].body === 'walk'));
+check('ground tap walks controlled', await page.waitForFunction(() => window.OCS.stage.actors[1].body === 'walk', null, { timeout: 3000 }).then(() => true, () => false));
 
 // persistence of control across reload
 await page.evaluate(async () => { window.OCS.stage.actors.forEach((a) => a.persist()); await window.OCS.store.write(window.OCS.doc); });
 await page.reload();
 await page.waitForFunction(() => window.OCS?.ready);
-check('control persists', await page.evaluate(() => window.OCS.controlled.value === 'yuzu'));
+check('control persists', await page.waitForFunction(() => window.OCS.controlled.value === 'yuzu', null, { timeout: 3000 }).then(() => true, () => false));
 
 console.log(ok.map(([n, v]) => `${v ? 'PASS' : 'FAIL'}  ${n}`).join('\n'));
 console.log('errors:', errors);

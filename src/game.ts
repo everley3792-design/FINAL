@@ -7,6 +7,8 @@ import { signal } from '@preact/signals';
 import { GameClock, type Weather, type Season } from './core/clock';
 import { SaveStore, SAVE_VERSION, migrate, newDoc, type SaveDoc, type Settings } from './core/save';
 import { applyLegacy, extractBlobs, hasLegacyData, readLegacyIDB, readLegacyLocalStorage } from './core/legacy';
+import { applyLegacyLife, legacyItems } from './core/legacyLife';
+import { openRasterCache, pruneRasterCache } from './render/rastercache';
 import { demoCharacters, type CharacterRecord } from './sim/character';
 import { Actor, clearPath, walkable, type Command } from './world/actor';
 import { SpriteRig, type Rig } from './render/rig';
@@ -18,7 +20,7 @@ import { attachInput } from './render/input';
 import { Texture } from 'pixi.js';
 import { budgetFor } from './core/quality';
 import { Stage, type CamMode } from './render/stage';
-import { Sim } from './sim/sim';
+import { bashful, Sim } from './sim/sim';
 import { newLifeDoc } from './sim/life';
 
 export interface ClockView { hm: string; date: string; phase: string; weather: Weather; season: Season; speed: number; paused: boolean; hour: number }
@@ -88,11 +90,28 @@ export class Game {
     this.applyTheme();
 
     const budget = budgetFor(doc.settings);
+    const t0 = performance.now();
+    await openRasterCache();
     await this.stage.init(worldHost, budget, doc.home);
+    const t1 = performance.now();
     this.stage.setReducedMotion(this.reducedMotion());
     for (const rec of doc.characters) if (rec.onIsland) await this.spawn(rec);
+    performance.measure('ocs:stage', { start: t0, end: t1 });
+    performance.measure('ocs:cats', { start: t1, end: performance.now() });
     doc.life ??= newLifeDoc(this.clock.now());
     this.sim.attach(doc.life);
+    // v3 relationships, shared memories, item likes and items: mapped once, raw snapshot kept
+    if (doc.legacy && !doc.legacy.lifeMapped) {
+      const d = doc;
+      const r = applyLegacyLife(d.life!, d.characters, (id) => { const rec = d.characters.find((c) => c.id === id); return rec ? this.sim.ensure(rec) : null; }, d.legacy!.localStorage);
+      const it = legacyItems(d.legacy!.localStorage);
+      if (it.items.length && !d.items?.length) {
+        d.items = it.items;
+        for (const [k, n] of Object.entries(it.inventory)) d.inventory[k] = Math.max(d.inventory[k] ?? 0, n);
+      }
+      d.legacy!.lifeMapped = true;
+      if (r.rels || r.memories || it.items.length) this.migrated.value = `已從舊版帶入 ${r.rels} 段關係、${r.memories} 則共同回憶、${it.items.length} 樣物品`;
+    }
     for (const a of this.stage.actors) this.sim.bind(a);
     this.away.value = this.sim.awaySummary;
     this.sim.onChange = () => { this.lifeVer.value++; };
@@ -112,6 +131,7 @@ export class Game {
     this.stage.setCamMode(doc.settings.camMode ?? 'follow');
     this.bindInput();
     this.ready = true;
+    setTimeout(() => pruneRasterCache(), 12_000);
     this.guide.value = doc.guide ?? null;
     this.phase.value = doc.onboarded ? 'play' : 'onboard';
     let persistTick = 0;
@@ -263,7 +283,7 @@ export class Game {
     const q = c?.pers.quirks;
     const door = SPOT.get('door')!.use[0];
     const x = door.x + (i % 2 ? 1 : -1) * (60 + i * 50), y = door.y + 130 + (i % 3) * 40;
-    const greet: Command = q?.greet === 'hop' ? { k: 'hop' } : q?.greet === 'nod' ? { k: 'act', body: 'idle', face: 'happy', dur: 1.4 } : { k: 'wave' };
+    const greet: Command = q?.greet === 'hop' ? { k: 'hop' } : q?.greet === 'nod' ? { k: 'act', body: 'idle', face: c && bashful(c) ? 'shy' : 'happy', dur: 1.4 } : { k: 'wave' };
     a.plan([{ k: 'walk', x: walkable(x, y, 'out') ? x : door.x, y: walkable(x, y, 'out') ? y : door.y + 60 }, greet]);
     setTimeout(() => {
       a.say(a.line('hello'), 4);
@@ -293,6 +313,13 @@ export class Game {
     this.doc.home = { ...home };
     // anyone standing where the house now is steps aside
     for (const a of this.stage.actors) if (a.place === 'out' && !walkable(a.x, a.y, 'out')) { const d = SPOT.get('door')!.use[0]; a.x = d.x; a.y = d.y; }
+    // a new house kind means new furniture: whoever is inside starts over from the door
+    for (const a of this.stage.actors) {
+      if (a.place !== 'home') continue;
+      const d = SPOT.get('idoor')!.use[0];
+      a.x = d.x; a.y = d.y + 40;
+      a.command({ k: 'hop' });
+    }
     this.save();
   }
 

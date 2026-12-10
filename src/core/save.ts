@@ -10,6 +10,7 @@
 import { ClockState, defaultClock } from './clock';
 import type { CharacterRecord } from '../sim/character';
 import type { LifeDoc } from '../sim/life';
+import type { ItemDef } from './legacyLife';
 
 export const SAVE_VERSION = 4;
 const DB_NAME = 'ocs4';
@@ -53,7 +54,9 @@ export interface SaveDoc {
   /** Simulation state: needs, moods, memories, relationships, journal. */
   life?: LifeDoc;
   /** Untouched snapshot of v3.x data, kept so nothing is ever lost. */
-  legacy?: { importedAt: number; localStorage: Record<string, unknown>; idb: Record<string, unknown[]> };
+  legacy?: { importedAt: number; localStorage: Record<string, unknown>; idb: Record<string, unknown[]>; lifeMapped?: boolean };
+  /** item definitions the player owns (v3 items for now; the item system arrives in P9) */
+  items?: ItemDef[];
 }
 
 export const defaultSettings = (): Settings => ({

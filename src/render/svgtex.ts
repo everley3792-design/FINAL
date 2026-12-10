@@ -8,6 +8,7 @@
  * Results are cached by (svg, scale).
  */
 import { Texture } from 'pixi.js';
+import { cachedRaster, rasterKey, storeRaster } from './rastercache';
 
 /** v3.3 daytime theme tokens (light theme), incl. the home-island overrides. */
 export const LEGACY_VARS: Record<string, string> = {
@@ -88,6 +89,15 @@ export function rasterSvg(svgIn: string, scale: number, crop = true): Promise<Ra
   let p = cache.get(key);
   if (!p) {
     p = (async () => {
+      // persistent cache: decode the saved PNG off the main thread
+      const pk = rasterKey(scale, svgIn);
+      const hit = cachedRaster(pk);
+      if (hit) {
+        try {
+          const bmp = await createImageBitmap(hit.blob);
+          return { tex: Texture.from(bmp), x: hit.x, y: hit.y, w: hit.w, h: hit.h, scale: hit.scale };
+        } catch { /* fall through to rasterising */ }
+      }
       const svg = prepSvg(svgIn);
       const [vx, vy, vw, vh] = viewBoxOf(svg);
       const W = Math.max(1, Math.ceil(vw * scale)), H = Math.max(1, Math.ceil(vh * scale));
@@ -99,20 +109,16 @@ export function rasterSvg(svgIn: string, scale: number, crop = true): Promise<Ra
       g.drawImage(img, 0, 0, W, H);
       let x0 = 0, y0 = 0, x1 = W, y1 = H;
       if (crop) {
-        const d = g.getImageData(0, 0, W, H).data;
-        x0 = W; y0 = H; x1 = -1; y1 = -1;
-        for (let y = 0; y < H; y++) {
-          const row = y * W * 4;
-          for (let x = 0; x < W; x++) {
-            if (d[row + x * 4 + 3] > 2) {
-              if (x < x0) x0 = x;
-              if (x > x1) x1 = x;
-              if (y < y0) y0 = y;
-              y1 = y;
-            }
-          }
-        }
-        if (x1 < 0) return null;
+        // one 32-bit read per pixel (alpha is the top byte on little-endian)
+        const d = new Uint32Array(g.getImageData(0, 0, W, H).data.buffer);
+        const on = (i: number) => d[i] >>> 24 > 2;
+        const rowHas = (y: number) => { for (let i = y * W, e = i + W; i < e; i++) if (on(i)) return true; return false; };
+        y0 = 0; while (y0 < H && !rowHas(y0)) y0++;
+        if (y0 === H) return null;
+        y1 = H - 1; while (y1 > y0 && !rowHas(y1)) y1--;
+        const colHas = (x: number) => { for (let y = y0; y <= y1; y++) if (on(y * W + x)) return true; return false; };
+        x0 = 0; while (x0 < W && !colHas(x0)) x0++;
+        x1 = W - 1; while (x1 > x0 && !colHas(x1)) x1--;
         x0 = Math.max(0, x0 - 1); y0 = Math.max(0, y0 - 1); x1 = Math.min(W - 1, x1 + 1); y1 = Math.min(H - 1, y1 + 1);
       }
       const cw = x1 - x0 + (crop ? 1 : 0), ch = y1 - y0 + (crop ? 1 : 0);
@@ -120,7 +126,9 @@ export function rasterSvg(svgIn: string, scale: number, crop = true): Promise<Ra
       out.width = cw; out.height = ch;
       out.getContext('2d')!.drawImage(c, x0, y0, cw, ch, 0, 0, cw, ch);
       const tex = Texture.from(out);
-      return { tex, x: vx + x0 / scale, y: vy + y0 / scale, w: cw / scale, h: ch / scale, scale };
+      const r = { tex, x: vx + x0 / scale, y: vy + y0 / scale, w: cw / scale, h: ch / scale, scale };
+      storeRaster(pk, out, { x: r.x, y: r.y, w: r.w, h: r.h, scale });
+      return r;
     })().catch(() => null);
     cache.set(key, p);
   }

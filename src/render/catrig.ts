@@ -26,6 +26,7 @@ const FACE_LAYERS: Record<Face, [PartRole, PartRole]> = {
   surprised: ['eye-wow', 'mouth-o'],
   sad: ['eye-worry', 'mouth-pout'],
   grumpy: ['eye-tsun', 'mouth-pout'],
+  shy: ['eye-soft', 'mouth-n'],
 };
 
 export class LegacyCatRig implements Rig {
@@ -51,6 +52,10 @@ export class LegacyCatRig implements Rig {
   private squash = new Spring(1, 220, 13);
   private sitS = new Spring(0, 60, 14);
   private sleepS = new Spring(0, 30, 11);
+  /** lying on the side (sleep) */
+  private lieS = new Spring(0, 26, 10);
+  private shyS = new Spring(0, 40, 10);
+  private blush = new Graphics();
   private headRot = new Spring(0, 80, 12);
   private headY = new Spring(0, 120, 14);
   private earS = new Spring(0, 160, 9);
@@ -71,6 +76,11 @@ export class LegacyCatRig implements Rig {
     const r = new LegacyCatRig();
     r.tailPivot = look.tailSide === 'left' ? [94, 221] : [146, 221];
     r.assemble(await buildCatParts(look, res));
+    // a stronger blush for the shy face (over the drawn cheeks)
+    for (const x of [53, 187]) r.blush.ellipse(x, 159, 17, 8).fill({ color: 0xf08c9a, alpha: 0.55 });
+    for (const x of [53, 187]) for (const d of [-7, 0, 7]) r.blush.moveTo(x + d + 3, 154).lineTo(x + d - 1, 163).stroke({ color: 0xe07080, width: 2.2, alpha: 0.6, cap: 'round' });
+    r.blush.alpha = 0;
+    r.head.addChild(r.blush);
     return r;
   }
 
@@ -142,6 +152,12 @@ export class LegacyCatRig implements Rig {
     const sit = this.sitS.step(seated, dt);
     const sleep = this.sleepS.step(sleeping, dt);
     const sw = this.gait.swing;
+    const lie = this.lieS.step(sleeping, dt);
+    const shy = this.shyS.step(p.face === 'shy' && !sleeping ? 1 : 0, dt);
+    // lying on the side: the whole cat tips over onto the ground (head towards `facing`)
+    this.art.rotation = lie * 1.38;
+    this.art.scale.set(K * (1 - lie * 0.12));
+    this.art.position.set(-lie * 92 * K, -lie * 81 * K);
 
     this.rot('footL', s * 0.32 * amp * sw - sit * 0.5 - sleep * 0.5, -Math.max(0, s) * 7 * amp);
     this.rot('footR', -s * 0.32 * amp * sw + sit * 0.5 + sleep * 0.5, -Math.max(0, -s) * 7 * amp);
@@ -169,6 +185,8 @@ export class LegacyCatRig implements Rig {
     if (p.body === 'eat') { aR = -1.9 + Math.max(0, Math.sin(t * 5)) * 0.45; aL = 0.25; }
     if (busy) { aL = 0.9 + Math.sin(t * 7) * 0.4; aR = -0.9 + Math.sin(t * 7 + 1.7) * 0.4; }
     if (p.body === 'gaze') { aL = 0.2; aR = -0.2; }
+    // shy: paws drawn in to the chest
+    if (shy > 0.01 && !busy && p.body !== 'eat' && p.body !== 'wave') { aL += (0.75 - aL) * shy; aR += (-0.75 - aR) * shy; }
     this.rot('armL', aL + sleep * 0.3);
     this.rot('armR', aR - sleep * 0.3);
 
@@ -178,9 +196,11 @@ export class LegacyCatRig implements Rig {
     const petTilt = petting ? Math.sin(t * 5) * 0.08 + 0.08 : 0;
     const droop = p.face === 'sad' ? 0.06 : 0;
     const eatNod = p.body === 'eat' ? Math.max(0, Math.sin(t * 5)) * 0.05 : 0;
-    this.head.rotation = this.headRot.step(lk * 0.07 + petTilt + c * 0.02 * amp + sleep * 0.22 + droop + eatNod, dt);
-    this.head.y = 176 - (bob - hy) * 0.6 - br * 60 + sleep * 6 + (p.body === 'gaze' ? -4 : 0) + (busy ? 8 : 0);
-    this.head.x = 120 + lk * 3;
+    // shy: head ducks and turns a little away
+    this.head.rotation = this.headRot.step(lk * 0.07 + petTilt + c * 0.02 * amp + sleep * 0.22 * (1 - lie) - lie * 0.42 + droop + eatNod - shy * 0.16, dt);
+    this.head.y = 176 - (bob - hy) * 0.6 - br * 60 + sleep * 6 + (p.body === 'gaze' ? -4 : 0) + (busy ? 8 : 0) + shy * 6;
+    this.head.x = 120 + lk * 3 - shy * 5;
+    this.blush.alpha = shy;
 
     if (p.stroke) { this.earS.kick(-p.stroke * 0.05); this.squash.kick(-Math.abs(p.stroke) * 0.008); this.petGlow = 1; }
     this.petGlow = Math.max(0, this.petGlow - dt * 0.8);
@@ -199,7 +219,7 @@ export class LegacyCatRig implements Rig {
     if (this.blinking) this.blinking = Math.max(0, this.blinking - dt);
     let face: Face = p.face;
     if (sleeping) face = 'closed';
-    else if (petting) face = 'happy';
+    else if (petting && face !== 'shy') face = 'happy';
     let [eye, mouth] = FACE_LAYERS[face];
     if (this.blinking && (face === 'normal' || face === 'sad')) eye = 'eye-c';
     if (petting && Math.sin(t * 3) > 0.7) mouth = 'mouth-o';
@@ -207,7 +227,7 @@ export class LegacyCatRig implements Rig {
 
     // shadow & ring
     const lift = Math.min(1, -this.hopY / 140);
-    this.shadow.scale.set(1 - lift * 0.35 + sleep * 0.2, 1 - lift * 0.35);
+    this.shadow.scale.set(1 - lift * 0.35 + sleep * 0.2 + lie * 0.5, 1 - lift * 0.35);
     this.shadow.alpha = 1 - lift * 0.5;
     this.ring.visible = p.selected;
     if (p.selected) this.ring.alpha = 0.7 + Math.sin(t * 3) * 0.2;
@@ -216,14 +236,14 @@ export class LegacyCatRig implements Rig {
     if (sleeping && this.zzz.length < 3 && Math.random() < dt * 0.8) {
       const z = new Text({ text: 'z', style: { fontFamily: 'Nunito, sans-serif', fontSize: 30, fontWeight: '800', fill: 0x7d8fbf } });
       z.anchor.set(0.5);
-      z.position.set(60 * (p.facing || 1), -this.top + 20);
+      z.position.set((60 + lie * 30) * (p.facing || 1), (-this.top + 20) * (1 - lie * 0.45));
       (z as any).life = 0;
       this.view.addChild(z);
       this.zzz.push(z);
     }
     for (const z of this.zzz) {
       const l = ((z as any).life += dt);
-      z.y = -this.top + 20 - l * 34;
+      z.y = (-this.top + 20) * (1 - this.lieS.x * 0.45) - l * 34;
       z.x += Math.sin(l * 3) * 0.6;
       z.alpha = Math.max(0, 1 - l / 2.4);
       z.scale.set(0.8 + l * 0.25);

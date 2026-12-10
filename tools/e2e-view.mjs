@@ -47,7 +47,7 @@ check('auto camera picks someone', !!(await G(() => window.OCS.stage.cam.autoId)
 const id = await G(() => { const g = window.OCS, a = g.stage.actors[0]; g.setControlled(a.rec.id); g.setCamMode('follow'); return a.rec.id; });
 await G(() => window.OCS.setCamMode('overview'));
 await page.waitForTimeout(1500);
-const hs = await G(() => { const s = window.OCS.stage, r = s.outdoor.houseRect; return s.toScreen(r.x + r.w / 2, r.y + r.h / 2); });
+const hs = await G(() => { const s = window.OCS.stage, r = s.house.rect; return s.toScreen(r.x + r.w / 2, r.y + r.h / 2); });
 await page.mouse.click(hs.x, hs.y);
 await G(() => window.OCS.setCamMode('follow'));
 await page.waitForFunction((i) => window.OCS.actor(i).place === 'home', id, { timeout: 25000 }).catch(() => {});
@@ -68,8 +68,16 @@ await page.screenshot({ path: path.join(out, 'view-inside.png') });
 // bedtime: sleep in the bed
 await G(() => { const g = window.OCS; g.setHour(23.2); g.doAction(g.stage.actors[2].rec.id, 'sleep_home'); });
 await page.waitForFunction(() => window.OCS.stage.actors[2].body === 'sleep', null, { timeout: 20000 }).catch(() => {});
-check('sleeps in the bed', await G(() => { const a = window.OCS.stage.actors[2]; return a.place === 'home' && a.body === 'sleep' && Math.abs(a.y - 1220) < 40; }), await G(() => { const a = window.OCS.stage.actors[2]; return `${a.place} ${a.body} ${Math.round(a.x)},${Math.round(a.y)}`; }));
+check('sleeps in the bed', await G(() => { const a = window.OCS.stage.actors[2]; return a.place === 'home' && a.body === 'sleep' && Math.abs(a.y - 1222) < 40; }), await G(() => { const a = window.OCS.stage.actors[2]; return `${a.place} ${a.body} ${Math.round(a.x)},${Math.round(a.y)}`; }));
 await page.screenshot({ path: path.join(out, 'view-inside-night.png') });
+
+// another house kind: new furniture, and the sleeper goes to the new bed
+await G(() => window.OCS.moveHome({ ...window.OCS.stage.home, kind: 'dome' }));
+await page.waitForTimeout(600);
+await G(() => { const g = window.OCS; g.doAction(g.stage.actors[2].rec.id, 'sleep_home'); });
+await page.waitForFunction(() => { const a = window.OCS.stage.actors[2]; return a.body === 'sleep' && a.place === 'home'; }, null, { timeout: 20000 }).catch(() => {});
+check('dome house: sleeps in the dome bed', await G(() => { const a = window.OCS.stage.actors[2]; return a.body === 'sleep' && (Math.hypot(a.x - 233, a.y - 1220) < 60 || Math.hypot(a.x - 367, a.y - 1223) < 60); }), await G(() => { const a = window.OCS.stage.actors[2]; return `${a.place} ${a.body} ${Math.round(a.x)},${Math.round(a.y)}`; }));
+await page.screenshot({ path: path.join(out, 'view-inside-dome.png') });
 
 // door button: back outside
 await page.locator('.cam-bar .round-btn').nth(1).click();

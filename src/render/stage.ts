@@ -22,7 +22,7 @@ import type { RenderBudget } from '../core/quality';
 import { gradeAt, lerpColor, type Grade } from './palette';
 import { cloudTex, dotTex, glowTex, rampTex, streakTex } from './textures';
 import { buildHouse, buildInterior, buildOutdoor, DEFAULT_HOME, houseGeometry, houseScale, type HouseView, type Interior, type Outdoor, type SceneItem } from './scene';
-import { HOUSE, type HomeState } from '../world/houses';
+import { type HomeState } from '../world/houses';
 import { SPOT, SPOTS } from '../world/spots';
 import { hash01 } from '../core/clock';
 import { Actor } from '../world/actor';
@@ -57,6 +57,7 @@ export class Stage {
   private interior!: Interior;
   /** the placed house (outdoors) */
   home: HomeState = { ...DEFAULT_HOME };
+  private interiorKind: HomeState['kind'] | null = null;
   private house?: HouseView;
   private houseObs?: Obstacle;
   private px = 1;
@@ -91,6 +92,7 @@ export class Stage {
 
   async init(host: HTMLElement, budget: RenderBudget, home?: HomeState) {
     this.budget = budget;
+    const ti = performance.now();
     await this.app.init({
       resizeTo: host,
       antialias: true,
@@ -101,6 +103,8 @@ export class Stage {
       powerPreference: 'low-power',
     });
     host.appendChild(this.app.canvas);
+    performance.measure('ocs:gl-init', { start: ti, end: performance.now() });
+    if (home) this.home = { ...home };
     await this.build();
     await this.setHome(home ?? DEFAULT_HOME);
     this.applyBudget(budget);
@@ -167,7 +171,10 @@ export class Stage {
     this.texPx = px;
     this.px = px;
     OBSTACLES.length = 0;
-    const [out, home] = await Promise.all([buildOutdoor(px), buildInterior(px)]);
+    const tb = performance.now();
+    const [out, home] = await Promise.all([buildOutdoor(px), buildInterior(px, this.home.kind)]);
+    performance.measure('ocs:scene-art', { start: tb, end: performance.now() });
+    this.interiorKind = this.home.kind;
     this.outdoor = out;
     this.interior = home;
 
@@ -179,7 +186,9 @@ export class Stage {
       return { root, world, items };
     };
     const po = mk(out.items);
+    const tk = performance.now();
     po.root.addChild(out.far, this.bake(out.ground, px), out.live, po.world);
+    performance.measure('ocs:bake', { start: tk, end: performance.now() });
     const ph = mk(home.items);
     // warm dark surround so zooming out inside never shows the sky
     const surround = new Graphics().rect(-2000, -1000, 5000, 5000).fill(0x3a2c22);
@@ -303,7 +312,8 @@ export class Stage {
     const c = this.cam;
     if (c.mode === 'free') {
       // free camera: start from the door on the new side
-      const d = place === 'home' ? { x: 380, y: 1300 } : { x: X(0.3), y: Y(0.7) };
+      const door = SPOT.get(place === 'home' ? 'idoor' : 'door')!.use[0];
+      const d = { x: door.x + (place === 'home' ? 120 : 0), y: door.y + (place === 'home' ? 110 : 120) };
       c.tx = c.x = d.x; c.ty = c.y = d.y;
     }
     c.z = c.tz = this.zoomOf[place];
@@ -413,7 +423,7 @@ export class Stage {
 
   /** Place (or replace) the house; rebuilds the interior when the kind changes. */
   async setHome(home: HomeState) {
-    const kindChanged = !this.house || home.kind !== this.home.kind;
+    const kindChanged = home.kind !== this.interiorKind;
     const view = await buildHouse(home, this.px);
     const world = this.planes.out.world;
     if (this.house) { this.planes.out.items = this.planes.out.items.filter((i) => i !== this.house!.item); this.house.item.destroy({ children: true }); }
@@ -439,7 +449,8 @@ export class Stage {
   private async rebuildInterior() {
     const plane = this.planes.home;
     for (let i = OBSTACLES.length - 1; i >= 0; i--) if (OBSTACLES[i].place === 'home') OBSTACLES.splice(i, 1);
-    const next = await buildInterior(this.px, HOUSE.get(this.home.kind)?.theme);
+    const next = await buildInterior(this.px, this.home.kind);
+    this.interiorKind = this.home.kind;
     const old = this.interior;
     plane.root.addChildAt(next.bg, plane.root.getChildIndex(old.bg));
     old.bg.destroy({ children: true });
@@ -574,7 +585,7 @@ export class Stage {
     // lights
     if (this.house) for (const w of this.house.windows) w.alpha = dusk * (this.homeCount > 0 ? 1 : 0.3);
     this.interior.lampGlow.alpha = 0.15 + dusk * 0.6;
-    this.interior.windowGlow.alpha = (1 - dusk) * 0.22;
+    for (const g of this.interior.windowGlow) g.alpha = (1 - dusk) * 0.22;
     this.interior.nightGlass.alpha = Math.min(1, dusk * 1.3);
 
     const amb = this.budget.ambient && !this.reduced;
