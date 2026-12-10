@@ -104,9 +104,9 @@ export class GameClock {
   }
 
   /** Deterministic auto-weather: stable within a 3-hour block of game time. */
-  weather(): Weather {
+  weather(at = this.now()): Weather {
     if (this.s.weather !== 'auto') return this.s.weather;
-    const block = Math.floor(this.now() / (3 * 3_600_000));
+    const block = Math.floor(at / (3 * 3_600_000));
     const r = hash01(block);
     const season = this.season();
     const table: [Weather, number][] =

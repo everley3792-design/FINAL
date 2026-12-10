@@ -76,6 +76,12 @@ export interface JournalEntry {
   note?: string;
   dur?: number; // game minutes
   star?: boolean;
+  /** short observer's comment (events) */
+  cmt?: string;
+  /** event id that produced it */
+  ev?: string;
+  /** the player marked it a 名場面 */
+  fav?: boolean;
 }
 
 /** Relationship states (a directed graph of allowed transitions lives in social.ts). */
@@ -158,6 +164,10 @@ export interface LifeDoc {
   rumors?: Rumor[];
   plans?: Plan[];
   circles?: Circle[];
+  /** event engine: when each event last happened to whom, follow-ups waiting */
+  ev?: { last: Record<string, number>; queue: { id: string; char: string; other?: string; at: number }[] };
+  /** player-made events (validated on the way in) */
+  custom?: import('../content/schema').EventDef[];
 }
 
 export const newLifeDoc = (now: number): LifeDoc => ({ lastTick: now, chars: {}, rels: {}, journal: [], proposals: [] });

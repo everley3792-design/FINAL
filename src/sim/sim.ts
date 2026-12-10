@@ -21,10 +21,14 @@ import {
 } from './social';
 import type { Face } from '../render/rig';
 import type { SceneKind } from '../content/theater';
+import { EventBook } from '../content/index';
+import type { EventDef } from '../content/schema';
+import { tryEvent, type EventCtx } from './events';
 
 const TICK = 0.1; // seconds of real time per sim step
 const HOUR = 3_600_000;
 
+const EMO_ICON: Record<string, string> = { happy: '😊', content: '🙂', excited: '🤩', inspired: '💡', bored: '😑', lonely: '🥺', tired: '😪', hungry: '🍙', sad: '😢', grumpy: '😤', embarrassed: '😳', sick: '🤧', scared: '😨' };
 const NEED_EMOTE: Partial<Record<Need, string>> = { hunger: '🍙', energy: '😪', social: '💬', hygiene: '🛁', fun: '😑', comfort: '🪑' };
 
 const ARGUE = ['你怎麼這樣說啦！', '哼，不想理你了。', '明明就是你的錯……', '我才沒有！'];
@@ -50,6 +54,11 @@ export class Sim {
   onScene?: (kind: SceneKind, a: string, b: string) => void;
   /** characters a scene is directing: the sim keeps its hands off them */
   private held = new Set<string>();
+  /** every event the island knows (built-in + the player's own) */
+  events = new EventBook();
+  /** an event just happened live (UI may react) */
+  onEvent?: (ev: EventDef, a: string) => void;
+  private evAt = new Map<string, number>();
   /** randomness source (tests inject a seeded one) */
   rand: () => number = Math.random;
 
@@ -59,6 +68,7 @@ export class Sim {
 
   attach(doc: LifeDoc) {
     this.doc = doc;
+    this.events.setCustom(doc.custom);
     for (const r of this.records()) this.ensure(r);
     const now = this.clock.now();
     const gap = now - doc.lastTick;
@@ -110,6 +120,58 @@ export class Sim {
       },
     };
   }
+  /** Event-engine context for this moment (live) or for a past hour (catch-up). */
+  eventCtx(o: { at?: number; hour?: number; note?: string; placeOf?: (id: string) => 'out' | 'home'; free?: (id: string) => boolean } = {}): EventCtx {
+    const at = o.at ?? this.clock.now();
+    return {
+      doc: this.doc, now: at, hour: o.hour ?? this.clock.hour(), weather: this.clock.weather(at), season: this.clock.season(), rand: this.rand,
+      name: (id) => this.name(id),
+      journal: (e) => this.journal(e),
+      placeOf: o.placeOf ?? ((id) => this.actors().find((x) => x.rec.id === id)?.place ?? 'out'),
+      free: o.free ?? ((id) => this.freeForEvent(id)),
+      tag: o.note,
+    };
+  }
+
+  /** awake, on screen, not directed, not with the player, not mid-conversation */
+  private freeForEvent(id: string) {
+    const a = this.actors().find((x) => x.rec.id === id);
+    const c = this.doc.chars[id];
+    if (!a || !c || a.body === 'sleep' || a.controlled || this.held.has(id)) return false;
+    const d = c.act ? ACTION.get(c.act.id) : undefined;
+    return !(c.act?.by === 'player' || d?.social || d?.body === 'sleep');
+  }
+
+  /** Every 40–100 game minutes, each character may have a little moment. */
+  private liveEvents(now: number) {
+    const A = this.actors();
+    for (const a of A) {
+      const id = a.rec.id;
+      const due = this.evAt.get(id);
+      if (due === undefined || due - now > 3 * HOUR) { this.evAt.set(id, now + (15 + this.rand() * 45) * 60_000); continue; }
+      if (now < due) continue;
+      this.evAt.set(id, now + (40 + this.rand() * 60) * 60_000);
+      if (this.rand() > 0.6 || !this.freeForEvent(id)) continue;
+      const near = A.filter((o) => o !== a && o.place === a.place && !o.hidden && Math.hypot(o.x - a.x, o.y - a.y) < 420).map((o) => o.rec.id);
+      const ev = tryEvent(this.eventCtx(), id, this.events.all, this.events.byId, near);
+      if (!ev) continue;
+      if (ev.category === 'mood') a.emote(EMO_ICON[ev.effect?.moodlet?.emo ?? 'content'] ?? '💭');
+      else {
+        a.say(ev.sfx, 2.6);
+        const b = this.doc.ev?.last && ev.cast === 2 ? near.find((o) => this.doc.ev!.last[`${o}|${ev.id}`] === now) : undefined;
+        if (b) A.find((x) => x.rec.id === b)?.emote('❗');
+      }
+      this.onEvent?.(ev, id);
+    }
+  }
+
+  /** Replace the player's events (validated by the caller). */
+  setCustomEvents(list: EventDef[]) {
+    this.doc.custom = list;
+    this.events.setCustom(list);
+    this.onChange?.();
+  }
+
   name(id: string) { return this.records().find((r) => r.id === id)?.name ?? '?'; }
 
   world(): WorldView {
@@ -152,6 +214,7 @@ export class Sim {
   private second(now: number) {
     this.runPlans(now);
     this.keepApart(now);
+    this.liveEvents(now);
     for (const a of this.actors()) {
       const c = this.doc.chars[a.rec.id];
       if (!c) continue;
@@ -612,6 +675,8 @@ export class Sim {
       if (nights.includes(s)) dailySocial(ctx, ids);
       const w: WorldView = { hour, weather: 'clear', season: this.clock.season(), night: hour < 5.5 || hour >= 19.5 };
       const busy = new Set<string>();
+      const where = new Map(ids.map((x) => [x, this.rand() < (hour >= 7 && hour < 19 ? 0.65 : 0.25) ? 'out' as const : 'home' as const]));
+      const evCtx = this.eventCtx({ at, hour, note, placeOf: (x) => where.get(x) ?? 'out', free: (x) => !busy.has(x) && !!this.doc.chars[x] && !inBedTime(hour, this.doc.chars[x].pers.traits) });
       // plans that came due while away: whoever was awake showed up
       for (const plan of duePlans(this.doc, at)) {
         const present = [plan.from, ...plan.to].filter((x) => this.doc.chars[x] && !inBedTime(hour, this.doc.chars[x].pers.traits));
@@ -625,6 +690,16 @@ export class Sim {
         tickNeeds(c, H / steps, 0.4, bed);
         if (bed) { c.needs.energy = clamp(c.needs.energy + 0.13); continue; }
         if (busy.has(g.id)) continue;
+        if (this.rand() < 0.22) {
+          const ev = tryEvent(evCtx, g.id, this.events.all, this.events.byId, ids.filter((x) => !busy.has(x) && x !== g.id));
+          if (ev) {
+            busy.add(g.id);
+            if (ev.cast === 2) for (const x of ids) if (this.doc.ev?.last[`${x}|${ev.id}`] === at) busy.add(x);
+            const last = this.doc.journal[this.doc.journal.length - 1];
+            if (last?.ev === ev.id && lines.length < 6 && !quiet) lines.push(last.text);
+            continue;
+          }
+        }
         const ch = pick(scoreAll(g, ags, w, this.doc, []));
         if (!ch) continue;
         const pc = ch.partner ? this.doc.chars[ch.partner] : undefined;
