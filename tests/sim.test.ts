@@ -98,7 +98,10 @@ describe('utility AI', () => {
     const a = agent('a', ['chatty'], { social: 0.05 }), b = agent('b');
     const doc = newLifeDoc(0);
     expect(scoreAll(a, [a, b], day, doc, [], () => 0.5)[0].partner).toBe('b');
+    expect(scoreAll(a, [a, b], day, doc, [], () => 0.5).some((c) => c.act.id === 'makeup')).toBe(false);
+    // making up follows an actual unresolved fight (the relationship's state), not just a memory of one
     remember(a.life, { t: 0, kind: 'argue', text: 'x', with: ['b'], emo: 'grumpy', importance: 0.6 });
+    doc.rels['a|b'] = { fam: 0.3, aff: -0.1, last: 0, chats: 2, fight: { t: 0, cold: true, by: 'b' } };
     expect(scoreAll(a, [a, b], day, doc, [], () => 0.5).some((c) => c.act.id === 'makeup')).toBe(true);
   });
   it('recently repeated actions are penalised; pick is among top three', () => {

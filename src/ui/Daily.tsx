@@ -1,6 +1,12 @@
 /** 日常: today's little things (journal) + growth proposals the player decides on. */
 import { game } from '../game';
 import { TRAIT } from '../sim/personality';
+import type { RelAct } from '../sim/life';
+
+const REL_BTN: Record<RelAct, [string, string]> = {
+  confess: ['讓牠告白', '再等等'], propose: ['讓牠求婚', '再等等'], wed: ['辦婚禮', '再等等'],
+  breakup: ['讓他們分開', '勸和'], divorce: ['讓他們離婚', '勸和'], cut: ['讓他們絕交', '勸和'],
+};
 
 const fmt = (t: number) => {
   const d = new Date(t);
@@ -17,8 +23,23 @@ export function DailyPanel({ onSettings }: { onSettings: () => void }) {
     <div class="daily">
       {props.length > 0 && (
         <section>
-          <h4>成長提案</h4>
+          <h4>需要你決定的事</h4>
           {props.map((p) => {
+            if (p.kind === 'rel' && p.act) {
+              const [yes, no] = REL_BTN[p.act];
+              return (
+                <div key={p.id} class={`proposal rel-prop ${p.status}`}>
+                  <p>{p.reason}</p>
+                  <p class="hint">{game.sim.name(p.char)} × {game.sim.name(p.other!)}・關係的重大轉折由你決定</p>
+                  <div class="row">
+                    <button class="btn mini" onClick={() => game.sim.resolveProposal(p.id, 'accept')}>{yes}</button>
+                    <button class="btn mini ghost" onClick={() => game.sim.resolveProposal(p.id, 'later')}>稍後</button>
+                    <button class="btn mini ghost" onClick={() => game.sim.resolveProposal(p.id, 'decline')}>{no}</button>
+                    <button class="btn mini ghost" onClick={() => game.sim.resolveProposal(p.id, 'never')}>永不提議</button>
+                  </div>
+                </div>
+              );
+            }
             const t = TRAIT.get(p.trait);
             return (
               <div key={p.id} class={`proposal ${p.status}`}>

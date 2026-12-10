@@ -1,7 +1,9 @@
 /** Companion roster + quick status. Profile/editor screens arrive in P4. */
 import { game } from '../game';
 import type { CharacterRecord } from '../sim/character';
-import { EMO, emotion, NEED_ZH, NEEDS, relKey } from '../sim/life';
+import { useState } from 'preact/hooks';
+import { EMO, emotion, NEED_ZH, NEEDS, relKey, type Identity, type Rel } from '../sim/life';
+import { chemistry, IDENTITY, nameFor, relLabel, romanceAllowed, STATE_ZH } from '../sim/social';
 import { ACTION } from '../sim/actions';
 import { archetype, DIMS, TRAIT } from '../sim/personality';
 import type { Choice } from '../sim/brain';
@@ -121,14 +123,18 @@ export function StatusPanel({ id }: { id: string }) {
       {rels.length > 0 && (
         <section>
           <h4>關係</h4>
-          {rels.map(({ o, r }) => (
-            <div key={o.id} class="rel">
-              <span class="pal-av" style={swatch(o)} />
-              <b>{o.name}</b>
-              <em>{relLabel(r?.fam ?? 0, r?.aff ?? 0)}</em>
-              <i class="bar"><i style={{ width: `${Math.round(((r?.aff ?? 0) + 1) * 50)}%`, background: (r?.aff ?? 0) < 0 ? 'var(--warn)' : undefined }} /></i>
-            </div>
-          ))}
+          {rels.map(({ o, r }) => <RelCard key={o.id} self={id} o={o} r={r} />)}
+        </section>
+      )}
+
+      {life?.secrets && life.secrets.length > 0 && (
+        <section>
+          <h4>祕密</h4>
+          <ul class="mems">
+            {life.secrets.map((x) => (
+              <li key={x.id}>🔒 {x.text}<small class="hint"> — {x.known.length ? `${x.known.map((k) => game.sim.name(k)).join('、')}知道` : '只有自己知道'}</small></li>
+            ))}
+          </ul>
         </section>
       )}
 
@@ -147,13 +153,71 @@ export function StatusPanel({ id }: { id: string }) {
 
 const barColor = (v: number) => (v > 0.55 ? 'var(--ok)' : v > 0.25 ? 'var(--mid)' : 'var(--warn)');
 
-function relLabel(fam: number, aff: number) {
-  if (aff < -0.3) return '鬧彆扭中';
-  if (aff < -0.05) return '有點疙瘩';
-  if (fam < 0.08) return '還不太熟';
-  if (aff > 0.5) return '好朋友';
-  if (aff > 0.2) return '合得來';
-  return '認識';
+const WHY_ZH: Record<string, string> = {
+  met: '認識', warmth: '變熟', friction: '起摩擦', drift: '漸行漸遠', spark: '心動', trust: '交心', cooled: '降溫',
+  confess: '告白', engage: '訂婚', wed: '結婚', breakup: '分手', divorce: '離婚', cut: '絕交', reconcile: '重新開始', rekindle: '舊情復燃',
+};
+const fmtDay = (t: number) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
+
+/** One relationship: summary row, tap to open the details the player can shape. */
+function RelCard({ self, o, r }: { self: string; o: CharacterRecord; r: Rel | undefined }) {
+  const [open, setOpen] = useState(false);
+  const a = game.sim.life(self), b = game.sim.life(o.id);
+  const me = game.sim.name(self);
+  const callIt = nameFor(game.sim.social(), self, o.id);
+  const calledBy = nameFor(game.sim.social(), o.id, self);
+  const chem = a && b ? chemistry(a, b, r) : null;
+  const aff = r?.aff ?? 0;
+  const love = r ? romanceAllowed(game.sim.social(), r) : game.sim.romanceOn();
+  const ids = r?.ids ?? [];
+  const toggleId = (i: Identity) => game.sim.editRel(self, o.id, { ids: ids.includes(i) ? ids.filter((x) => x !== i) : [...ids, i] });
+  const romance = r?.romance ?? {};
+  const trust = r?.trust ?? {};
+  return (
+    <div class={`rel ${open ? 'open' : ''}`}>
+      <button class="rel-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span class="pal-av" style={swatch(o)} />
+        <b>{o.name}{callIt !== o.name && <small>「{callIt}」</small>}</b>
+        <em>{relLabel(r)}{ids.length > 0 && `・${ids.map((i) => IDENTITY[i].zh).join('・')}`}</em>
+        <i class="bar"><i style={{ width: `${Math.round((aff + 1) * 50)}%`, background: aff < 0 ? 'var(--warn)' : undefined }} /></i>
+      </button>
+      {open && (
+        <div class="rel-body">
+          {chem && <p class="hint">相性：<b>{chem.label}</b>{chem.notes.length > 0 && `（${chem.notes.join('、')}）`}</p>}
+          <div class="rel-meters">
+            <span>熟悉</span><i class="bar"><i style={{ width: `${Math.round((r?.fam ?? 0) * 100)}%` }} /></i>
+            <span>{me}的信任</span><i class="bar"><i style={{ width: `${Math.round((trust[self] ?? 0) * 100)}%` }} /></i>
+            {love && <><span>{me}的心動</span><i class="bar"><i style={{ width: `${Math.round((romance[self] ?? 0) * 100)}%`, background: 'var(--love, #e48aa6)' }} /></i></>}
+          </div>
+          {calledBy !== me && <p class="hint">{o.name}叫{me}「{calledBy}」</p>}
+          <label class="field"><span>{me}怎麼叫{o.name}</span>
+            <input class="text" maxLength={10} value={r?.nick?.[self] ?? ''} placeholder={o.name} onChange={(e) => game.sim.editRel(self, o.id, { nick: (e.target as HTMLInputElement).value })} />
+          </label>
+          <div class="field"><span>身分設定</span>
+            <div class="chips">
+              {(Object.keys(IDENTITY) as Identity[]).map((i) => (
+                <button key={i} class={`pill ${ids.includes(i) ? 'on' : ''}`} aria-pressed={ids.includes(i)} onClick={() => toggleId(i)}>{IDENTITY[i].zh}</button>
+              ))}
+            </div>
+          </div>
+          {game.sim.romanceOn() && !ids.some((i) => IDENTITY[i].family) && (
+            <div class="field"><span>戀愛</span>
+              <div class="seg">
+                <button class={!r?.noRomance ? 'on' : ''} onClick={() => game.sim.editRel(self, o.id, { noRomance: false })}>順其自然</button>
+                <button class={r?.noRomance ? 'on' : ''} onClick={() => game.sim.editRel(self, o.id, { noRomance: true })}>只當朋友</button>
+              </div>
+            </div>
+          )}
+          {r?.hist && r.hist.length > 0 && (
+            <ul class="mems">
+              {[...r.hist].reverse().slice(0, 5).map((h, k) => <li key={k}><small class="hint">{fmtDay(h.t)}</small> {WHY_ZH[h.why] ?? h.why} → {STATE_ZH[h.s]}</li>)}
+            </ul>
+          )}
+          {(r?.fights ?? 0) > 0 && <p class="hint">吵過 {r!.fights} 次架{r?.fight ? (r.fight.cold ? '，現在正在冷戰' : '，還在氣頭上') : ''}。</p>}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function dedupe(ch: Choice[]) {

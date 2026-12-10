@@ -16,6 +16,7 @@ import type { Place } from '../world/space';
 import { emotion, rel, urgency, type CharLife, type LifeDoc, type Need } from './life';
 import { TRAIT } from './personality';
 import { SPOT } from '../world/spots';
+import { stateOf } from './social';
 
 export interface Agent {
   id: string;
@@ -125,7 +126,17 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
     for (const o of others) {
       if (o.id === self.id || !o.approachable || o.place !== self.place) continue;
       const r = rel(doc, self.id, o.id);
+      const st = stateOf(r);
+      // 絕交: no contact at all (the way back is the daily reconcile)
+      if (st === 'cut') continue;
       let m = (1 + r.fam * 0.5) * (r.aff < -0.3 ? 0.15 : 1 + r.aff * 0.6);
+      if (r.fight && a.social !== 'makeup') m *= r.fight.cold ? 0.05 : 0.3;
+      if (st === 'crush' || st === 'dating' || st === 'engaged' || st === 'married') m *= 1.5;
+      else if (st === 'close') m *= 1.25;
+      else if (st === 'rival') m *= a.social === 'chat' ? 0.6 : 0.2;
+      // curiosity about the barely-known, a little "seen you already" for the one just met
+      if (r.chats < 3 && st !== 'tense') m *= 1.2 + c.pers.dims.curious * 0.6;
+      if (r.last && doc.lastTick - r.last < 3 * 3_600_000 && a.social !== 'care' && a.social !== 'makeup') m *= 0.55;
       const oe = emotion(o.life);
       switch (a.social) {
         case 'care':
@@ -133,9 +144,10 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
           m *= 2 + r.aff;
           break;
         case 'makeup': {
-          const fought = c.memories.some((mm) => mm.kind === 'argue' && mm.with.includes(o.id));
-          if (!fought || r.aff > 0.25) continue;
-          m = 1.2 + c.pers.dims.empathy + (1 - c.pers.dims.confront) * 0.4 - (c.pers.traits.includes('sulky') ? 0.6 : 0);
+          if (!r.fight) continue;
+          // the longer it lasts, the more someone wants it over (sulky ones hold out)
+          const days = (doc.lastTick - r.fight.t) / 86_400_000;
+          m = (1.2 + c.pers.dims.empathy + (1 - c.pers.dims.confront) * 0.4 - (c.pers.traits.includes('sulky') ? 0.6 : 0)) * (r.fight.cold ? 1.4 : 0.6) * (1 + Math.min(2, Math.max(0, days)));
           break;
         }
         case 'play':

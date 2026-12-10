@@ -103,6 +103,7 @@ export class Game {
     performance.measure('ocs:stage', { start: t0, end: t1 });
     performance.measure('ocs:cats', { start: t1, end: performance.now() });
     doc.life ??= newLifeDoc(this.clock.now());
+    this.sim.romanceOn = () => this.doc.settings.romance !== false;
     this.sim.attach(doc.life);
     // v3 relationships, shared memories, item likes and items: mapped once, raw snapshot kept
     if (doc.legacy && !doc.legacy.lifeMapped) {

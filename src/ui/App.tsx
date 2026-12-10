@@ -248,6 +248,12 @@ function SettingsPanel({ st, onEditHome }: { st: Settings; onEditHome: () => voi
           <button class={!st.haptics ? 'on' : ''} onClick={() => set({ haptics: false })}>關</button>
         </div>
       </div>
+      <div class="field"><span>戀愛關係</span>
+        <div class="seg">
+          <button class={st.romance !== false ? 'on' : ''} onClick={() => set({ romance: true })}>開</button>
+          <button class={st.romance === false ? 'on' : ''} onClick={() => set({ romance: false })}>只當朋友</button>
+        </div>
+      </div>
       {game.nativeState.value.available && <DesktopPetsField />}
       <div class="field"><span>家</span>
         <button class="btn ghost" onClick={onEditHome}>換房子或搬家</button>

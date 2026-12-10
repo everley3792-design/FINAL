@@ -65,6 +65,7 @@ export interface CharLife {
   lastDay: number;
   /** traits the player declined or asked never to propose again */
   noPropose: string[];
+  secrets?: Secret[];
 }
 
 export interface JournalEntry {
@@ -77,9 +78,76 @@ export interface JournalEntry {
   star?: boolean;
 }
 
-export interface Rel { fam: number; aff: number; last: number; chats: number }
+/** Relationship states (a directed graph of allowed transitions lives in social.ts). */
+export type RelState =
+  | 'stranger' | 'acquaint' | 'friend' | 'close'
+  | 'crush' | 'dating' | 'engaged' | 'married' | 'ex' | 'divorced'
+  | 'tense' | 'rival' | 'cut';
 
-export interface Proposal { id: string; char: string; trait: string; reason: string; at: number; status: 'open' | 'later' }
+/** Fixed labels the player sets; they shape a relationship but never change on their own. */
+export type Identity = 'sibling' | 'parent' | 'cousin' | 'childhood' | 'classmate' | 'colleague' | 'mentor' | 'neighbor' | 'soulmate' | 'contract';
+
+export type RelAct = 'confess' | 'propose' | 'wed' | 'breakup' | 'divorce' | 'cut';
+
+/**
+ * One pair. `fam`/`aff` are shared (familiarity, warmth); `trust` and
+ * `romance` are DIRECTED — keyed by who feels it — so a crush can be one-sided.
+ * Every field past `chats` is optional so older saves load unchanged.
+ */
+export interface Rel {
+  fam: number;
+  aff: number;
+  last: number;
+  chats: number;
+  state?: RelState;
+  since?: number;
+  met?: number;
+  trust?: Record<string, number>;
+  romance?: Record<string, number>;
+  /** accumulated friction 0..1, decays */
+  conflict?: number;
+  ids?: Identity[];
+  /** what `id` calls the other */
+  nick?: Record<string, string>;
+  /** an unresolved fight; turns into a cold war after a while */
+  fight?: { t: number; cold: boolean; by?: string };
+  fights?: number;
+  /** player: never let these two become romantic */
+  noRomance?: boolean;
+  /** last time each major act was put to the player (cool-down / never) */
+  asked?: Partial<Record<RelAct, number>>;
+  hist?: { t: number; s: RelState; why: string }[];
+}
+
+export interface Secret { id: string; text: string; known: string[]; t: number; about?: string }
+
+export interface Rumor {
+  id: string;
+  kind: 'secret' | 'couple' | 'fight' | 'breakup';
+  about: string[];
+  text: string;
+  known: string[];
+  /** who first let it out (secrets) */
+  src?: string;
+  t: number;
+}
+
+export interface Plan { id: string; from: string; to: string[]; act: string; at: number; status: 'set' | 'done' | 'missed'; circle?: string }
+
+export interface Circle { id: string; name: string; members: string[]; since: number }
+
+export interface Proposal {
+  id: string;
+  char: string;
+  trait: string;
+  reason: string;
+  at: number;
+  status: 'open' | 'later';
+  /** 'rel' = a major relationship step the player decides on */
+  kind?: 'trait' | 'rel';
+  other?: string;
+  act?: RelAct;
+}
 
 export interface LifeDoc {
   lastTick: number;
@@ -87,6 +155,9 @@ export interface LifeDoc {
   rels: Record<string, Rel>;
   journal: JournalEntry[];
   proposals: Proposal[];
+  rumors?: Rumor[];
+  plans?: Plan[];
+  circles?: Circle[];
 }
 
 export const newLifeDoc = (now: number): LifeDoc => ({ lastTick: now, chars: {}, rels: {}, journal: [], proposals: [] });

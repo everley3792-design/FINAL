@@ -23,6 +23,8 @@ export interface Settings {
   camMode?: 'follow' | 'free' | 'overview' | 'auto';
   reducedMotion: 'system' | 'on' | 'off';
   haptics: boolean;
+  /** may characters fall in love (relationships stay friendships when off) */
+  romance?: boolean;
   custom: { fps: 30 | 60; resolution: number; particles: number; maxActors: number };
 }
 

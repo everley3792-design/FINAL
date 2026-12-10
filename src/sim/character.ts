@@ -95,7 +95,7 @@ export function normLook(l: any): Look {
   return o;
 }
 
-function normPersona(d: any): Persona {
+export function normPersona(d: any): Persona {
   d = d && typeof d === 'object' ? d : {};
   const arr = (v: any) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 24) : []);
   const { bio, species, likes, dislikes, pers, ...extra } = d;

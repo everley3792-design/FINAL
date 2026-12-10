@@ -12,9 +12,13 @@ import type { Place } from '../world/space';
 import { inBedTime, pick, prefsFromLikes, scoreAll, sleepWindow, type Agent, type Choice } from './brain';
 import {
   addMoodlet, clamp, dailyHealth, emotion, fadeMemories, growthCheck, newCharLife, NEEDS, pruneMoodlets, rel, remember, tickNeeds,
-  type CharLife, type JournalEntry, type LifeDoc, type Need,
+  type CharLife, type Identity, type JournalEntry, type LifeDoc, type Need, type Rel,
 } from './life';
 import { derivePersonality, gaitParams } from './personality';
+import {
+  chatBeat, compat01, dailySocial, duePlans, fight, grow, keepPlan, makeUp, meet, nameFor, relOf, resolveRel, setIdentity, stateOf,
+  type SocialCtx,
+} from './social';
 import type { Face } from '../render/rig';
 
 const TICK = 0.1; // seconds of real time per sim step
@@ -39,6 +43,10 @@ export class Sim {
   /** "While you were away" summary from the last catch-up. */
   awaySummary: string | null = null;
   onChange?: () => void;
+  /** settings: may characters fall in love (global switch) */
+  romanceOn: () => boolean = () => true;
+  /** randomness source (tests inject a seeded one) */
+  rand: () => number = Math.random;
 
   constructor(private clock: GameClock, private actors: () => Actor[], private records: () => CharacterRecord[]) {}
 
@@ -78,6 +86,24 @@ export class Sim {
   }
 
   life(id: string) { return this.doc.chars[id]; }
+
+  /** Everything the social engine needs, for this moment. */
+  social(note?: string, at?: number): SocialCtx {
+    return {
+      doc: this.doc,
+      now: at ?? this.clock.now(),
+      rand: this.rand,
+      name: (id) => this.name(id),
+      journal: (e) => this.journal(note ? { ...e, note: e.note ? `${note}・${e.note}` : note } : e),
+      romance: this.romanceOn(),
+      witnesses: (a, b) => {
+        const A = this.actors();
+        const pa = A.find((x) => x.rec.id === a);
+        if (!pa) return this.records().map((r) => r.id).filter((x) => x !== a && x !== b && this.rand() < 0.3);
+        return A.filter((o) => o.rec.id !== a && o.rec.id !== b && o.place === pa.place && Math.hypot(o.x - pa.x, o.y - pa.y) < 420).map((o) => o.rec.id);
+      },
+    };
+  }
   name(id: string) { return this.records().find((r) => r.id === id)?.name ?? '?'; }
 
   world(): WorldView {
@@ -118,6 +144,7 @@ export class Sim {
 
   /** Once per real second: moods → faces, emotes, cleanup. */
   private second(now: number) {
+    this.runPlans(now);
     for (const a of this.actors()) {
       const c = this.doc.chars[a.rec.id];
       if (!c) continue;
@@ -140,6 +167,25 @@ export class Sim {
       }
     }
     this.onChange?.();
+  }
+
+  /** Plans whose time has come: everyone free heads there; the meeting itself is the social engine's. */
+  private runPlans(now: number) {
+    for (const plan of duePlans(this.doc, now)) {
+      const all = [plan.from, ...plan.to];
+      const present: string[] = [];
+      for (const id of all) {
+        const a = this.actors().find((x) => x.rec.id === id);
+        const c = this.doc.chars[id];
+        if (!c) continue;
+        if (!a) { if (!inBedTime(this.clock.hour(), c.pers.traits)) present.push(id); continue; }
+        const busy = a.body === 'sleep' || c.act?.by === 'player' || a.controlled;
+        if (busy && !(c.pers.dims.responsible > 0.6 && a.body !== 'sleep')) continue;
+        present.push(id);
+        if (ACTION.get(plan.act)) { this.finish(a, false); this.execute(a, { act: ACTION.get(plan.act)!, score: 1 }, 'ai'); }
+      }
+      keepPlan(this.social(), plan, now - plan.at > 3 * HOUR ? [] : present);
+    }
   }
 
   // ---------------------------------------------------------------- deciding
@@ -335,34 +381,33 @@ export class Sim {
     const pc = partnerId ? this.doc.chars[partnerId] : undefined;
     const A = a.rec.name, B = partnerId ? this.name(partnerId) : '';
     if (pc && partnerId) {
-      const r = rel(this.doc, a.rec.id, partnerId);
-      r.last = now;
+      const r = relOf(this.doc, a.rec.id, partnerId);
       r.chats++;
       if (argue) {
         this.journal({ t: now, who: [a.rec.id, partnerId], text: `${A}和${B}吵架了，兩個人都氣鼓鼓的。`, sfx: '哼！', star: true });
         return;
       }
       for (const [n, g] of Object.entries(def.gain) as [Need, number][]) if (n === 'social' || n === 'fun') pc.needs[n] = clamp(pc.needs[n] + g * 0.8);
-      const compat = compatibility(c, pc);
-      r.fam = Math.min(1, r.fam + 0.03);
-      r.aff = Math.max(-1, Math.min(1, r.aff + (0.02 + compat * 0.05) * (def.social === 'care' || def.social === 'share' ? 2 : 1)));
+      const ctx = this.social();
+      const told = def.social === 'makeup' && makeUp(ctx, a.rec.id, partnerId);
+      grow(ctx, a.rec.id, partnerId, def.social === 'makeup' ? 'makeup' : (def.social ?? 'chat'));
       if (def.social === 'care') {
         addMoodlet(pc, { id: 'cared', text: `${A}來關心我`, emo: 'happy', v: 0.3, hours: 8, src: a.rec.id }, now);
         remember(pc, { t: now, kind: 'cared', text: `生病時${A}來照顧我`, with: [a.rec.id], emo: 'happy', importance: 0.6 });
       } else if (def.social === 'makeup') {
-        r.aff = Math.max(r.aff, 0.15);
-        for (const x of [c, pc]) {
-          x.moodlets = x.moodlets.filter((m) => m.id !== 'argue');
-          for (const m of x.memories) if (m.kind === 'argue' && m.with.includes(x === c ? partnerId : a.rec.id)) m.kind = 'argue_resolved';
-          addMoodlet(x, { id: 'makeup', text: '和好了', emo: 'content', v: 0.2, hours: 6 }, now);
-        }
         remember(c, { t: now, kind: 'makeup', text: `和${B}和好了`, with: [partnerId], emo: 'content', importance: 0.6 });
+        if (told) return;
       } else {
         addMoodlet(c, { id: 'chat', text: `和${B}${def.label}`, emo: 'happy', v: 0.15, hours: 3, src: partnerId }, now);
         addMoodlet(pc, { id: 'chat', text: `和${A}${def.label}`, emo: 'happy', v: 0.15, hours: 3, src: a.rec.id }, now);
         if (r.chats === 1) {
           remember(c, { t: now, kind: 'first', text: `第一次和${B}${def.label}`, with: [partnerId], emo: 'happy', importance: 0.5 });
           remember(pc, { t: now, kind: 'first', text: `第一次和${A}${def.label}`, with: [a.rec.id], emo: 'happy', importance: 0.5 });
+        }
+        // the conversation may turn into a little story (nickname, secret, gossip, invitation…)
+        if (def.social === 'chat' || def.social === 'play' || def.social === 'share') {
+          const beat = chatBeat(ctx, a.rec.id, partnerId);
+          if (beat) return;
         }
       }
     } else if (def.importance) {
@@ -391,18 +436,12 @@ export class Sim {
     const p = pid ? this.actors().find((x) => x.rec.id === pid) : undefined;
     const pc = pid ? this.doc.chars[pid] : undefined;
     if (!p || !pc || !pid) return;
-    let argue = 0;
-    if (def.social === 'chat' || def.social === 'play') {
-      const r = rel(this.doc, a.rec.id, pid);
-      const grump = (x: CharLife) => (emotion(x) === 'grumpy' || emotion(x) === 'tired' || emotion(x) === 'hungry' ? 0.12 : 0);
-      const hot = (x: CharLife) => (x.pers.traits.includes('hothead') ? 0.06 : 0) + (x.pers.traits.includes('sharp') ? 0.04 : 0);
-      argue = 0.03 + grump(c) + grump(pc) + hot(c) + hot(pc) + (c.pers.dims.confront - 0.5) * 0.06 + (r.aff < 0 ? 0.08 : 0) - compatibility(c, pc) * 0.04;
-    }
-    if (Math.random() < Math.max(0, argue)) {
+    const argue = def.social === 'chat' || def.social === 'play' ? argueChance(c, pc, relOf(this.doc, a.rec.id, pid)) : 0;
+    meet(this.social(), a.rec.id, pid);
+    if (this.rand() < argue) {
       run.outcome = 'argue';
       const now = this.clock.now();
-      const r = rel(this.doc, a.rec.id, pid);
-      r.aff = Math.max(-1, r.aff - 0.15);
+      fight(this.social(), a.rec.id, pid);
       for (const [x, other, oname] of [[c, pid, this.name(pid)], [pc, a.rec.id, a.rec.name]] as const) {
         addMoodlet(x, { id: 'argue', text: `跟${oname}吵架了`, emo: 'grumpy', v: -0.3 - x.pers.dims.sensitive * 0.2, hours: 6 + x.pers.dims.sensitive * 6, src: other }, now);
         remember(x, { t: now, kind: 'argue', text: `和${oname}吵架`, with: [other], emo: 'grumpy', importance: 0.6 });
@@ -413,7 +452,9 @@ export class Sim {
       run.secs = 4;
     } else {
       run.outcome = 'good';
+      const nick = nameFor(this.social(), a.rec.id, pid);
       if (def.social === 'makeup') a.say(MAKEUP[Math.floor(Math.random() * MAKEUP.length)], 2.6);
+      else if (nick !== this.name(pid) && this.rand() < 0.5) a.say(`「${nick}」！`, 2.2);
       else if (def.social === 'care') a.say('你還好嗎？', 2.2);
       else if (def.emotes) a.emote(def.emotes[0]);
     }
@@ -487,6 +528,7 @@ export class Sim {
       const g = growthCheck(r.id, r.name, c, this.doc.proposals, now);
       if (g) this.doc.proposals.push(g);
     }
+    dailySocial(this.social(), this.records().map((r) => r.id).filter((id) => this.doc.chars[id]));
   }
 
   /**
@@ -497,36 +539,70 @@ export class Sim {
   catchUp(hours: number, quiet = false) {
     const H = Math.min(48, hours);
     const steps = Math.ceil(H);
+    const end = this.clock.now();
     const startHour = (this.clock.hour() - H + 48) % 24;
     const ags = this.agents().length ? this.agents() : this.records().map((r) => ({ id: r.id, name: r.name, life: this.doc.chars[r.id], x: 0, y: 0, place: 'out' as const, approachable: true, prefs: prefsFromLikes(r.persona.likes, r.persona.dislikes) }));
+    const ids = ags.filter((g) => g.life).map((g) => g.id);
+    const note = quiet ? undefined : '你不在的時候';
     const lines: string[] = [];
+    // midnights inside the window (the last one is settled by daily() below)
+    const nights: number[] = [];
+    for (let s = 1; s < steps; s++) if ((startHour + s) % 24 < 1) nights.push(s);
+    nights.pop();
     for (let s = 0; s < steps; s++) {
       const hour = (startHour + s) % 24;
+      const at = end - (H - s) * HOUR;
+      const ctx = this.social(note, at);
+      this.doc.lastTick = at; // brain recency checks read the doc's clock
+      if (nights.includes(s)) dailySocial(ctx, ids);
       const w: WorldView = { hour, weather: 'clear', season: this.clock.season(), night: hour < 5.5 || hour >= 19.5 };
+      const busy = new Set<string>();
+      // plans that came due while away: whoever was awake showed up
+      for (const plan of duePlans(this.doc, at)) {
+        const present = [plan.from, ...plan.to].filter((x) => this.doc.chars[x] && !inBedTime(hour, this.doc.chars[x].pers.traits));
+        keepPlan(ctx, plan, present);
+        if (plan.status === 'done') present.forEach((x) => busy.add(x));
+      }
       for (const g of ags) {
         const c = g.life;
         if (!c) continue;
         const bed = inBedTime(hour, c.pers.traits);
         tickNeeds(c, H / steps, 0.4, bed);
         if (bed) { c.needs.energy = clamp(c.needs.energy + 0.13); continue; }
+        if (busy.has(g.id)) continue;
         const ch = pick(scoreAll(g, ags, w, this.doc, []));
         if (!ch) continue;
+        const pc = ch.partner ? this.doc.chars[ch.partner] : undefined;
+        if (ch.partner && pc && (busy.has(ch.partner) || inBedTime(hour, pc.pers.traits))) continue;
         for (const [n, v] of Object.entries(ch.act.gain) as [Need, number][]) c.needs[n] = clamp(c.needs[n] + v * 0.8);
         for (const t of ch.act.tags) c.counters[t] = (c.counters[t] ?? 0) + 1;
-        if (!quiet && lines.length < 6 && Math.random() < 0.25) {
-          const tpl = ch.act.narr[Math.floor(Math.random() * ch.act.narr.length)];
-          const b = ch.partner ? ags.find((x) => x.id === ch.partner)?.name ?? '' : '';
+        const b = ch.partner ? ags.find((x) => x.id === ch.partner)?.name ?? '' : '';
+        if (ch.partner && pc) {
+          busy.add(g.id); busy.add(ch.partner);
+          const kind = ch.act.social ?? 'chat';
+          const r = relOf(this.doc, g.id, ch.partner);
+          r.chats++;
+          meet(ctx, g.id, ch.partner);
+          if ((kind === 'chat' || kind === 'play') && this.rand() < argueChance(c, pc, r)) {
+            fight(ctx, g.id, ch.partner);
+            this.journal({ t: at, who: [g.id, ch.partner], text: `${g.name}和${b}吵架了，兩個人都氣鼓鼓的。`, sfx: '哼！', star: true, note });
+            for (const [x, o, on] of [[c, ch.partner, b], [pc, g.id, g.name]] as const) remember(x, { t: at, kind: 'argue', text: `和${on}吵架`, with: [o], emo: 'grumpy', importance: 0.6 });
+            continue;
+          }
+          const told = kind === 'makeup' && makeUp(ctx, g.id, ch.partner);
+          grow(ctx, g.id, ch.partner, kind === 'makeup' ? 'makeup' : kind);
+          if (told) continue;
+          if ((kind === 'chat' || kind === 'play' || kind === 'share') && chatBeat(ctx, g.id, ch.partner)) continue;
+        }
+        if (!quiet && lines.length < 6 && this.rand() < 0.25) {
+          const tpl = ch.act.narr[Math.floor(this.rand() * ch.act.narr.length)];
           const text = narrate(tpl, g.name, b);
           lines.push(text);
-          this.journal({ t: this.clock.now() - (H - s) * HOUR, who: ch.partner ? [g.id, ch.partner] : [g.id], text, note: '你不在的時候' });
-          if (ch.partner) {
-            const r = rel(this.doc, g.id, ch.partner);
-            r.fam = Math.min(1, r.fam + 0.02);
-            r.aff = Math.min(1, r.aff + 0.02);
-          }
+          this.journal({ t: at, who: ch.partner ? [g.id, ch.partner] : [g.id], text, note });
         }
       }
     }
+    this.doc.lastTick = end;
     for (const g of ags) if (g.life) for (const n of NEEDS) g.life.needs[n] = Math.max(0.3, g.life.needs[n]);
     if (!quiet && hours >= 1) this.awaySummary = lines.length ? `你離開了 ${Math.round(hours)} 小時，大家過得很好：${lines[0]}` : `你離開了 ${Math.round(hours)} 小時，大家都過得很平靜。`;
     if (this.clock.dayIndex() > (Object.values(this.doc.chars)[0]?.lastDay ?? 0)) this.daily();
@@ -541,6 +617,29 @@ export class Sim {
     this.onChange?.();
   }
 
+  // ---------------------------------------------------------------- player edits
+
+  /** The player sets who two characters are to each other, what one calls the other, or rules out romance. */
+  editRel(a: string, b: string, patch: { ids?: Identity[]; nick?: string; noRomance?: boolean }) {
+    if (!this.doc.chars[a] || !this.doc.chars[b] || a === b) return;
+    if (patch.ids) setIdentity(this.doc, a, b, patch.ids);
+    const r = relOf(this.doc, a, b);
+    if (patch.nick !== undefined) {
+      const n = patch.nick.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 10);
+      r.nick ??= {};
+      if (n && n !== this.name(b)) r.nick[a] = n; else delete r.nick[a];
+    }
+    if (patch.noRomance !== undefined) {
+      r.noRomance = patch.noRomance || undefined;
+      if (patch.noRomance) {
+        r.romance = {};
+        if (stateOf(r) === 'crush') r.state = 'friend';
+        this.doc.proposals = this.doc.proposals.filter((p) => !(p.kind === 'rel' && p.act === 'confess' && [p.char, p.other].includes(a) && [p.char, p.other].includes(b)));
+      }
+    }
+    this.onChange?.();
+  }
+
   // ---------------------------------------------------------------- growth decisions
 
   resolveProposal(id: string, choice: 'accept' | 'decline' | 'later' | 'never') {
@@ -550,6 +649,11 @@ export class Sim {
     const c = this.doc.chars[p.char];
     if (choice === 'later') { p.status = 'later'; return; }
     this.doc.proposals.splice(i, 1);
+    if (p.kind === 'rel') {
+      resolveRel(this.social(), p, choice === 'accept' ? 'accept' : choice === 'never' ? 'never' : 'decline');
+      this.onChange?.();
+      return;
+    }
     if (!c) return;
     if (choice === 'accept' && !c.pers.traits.includes(p.trait)) {
       c.pers.traits.push(p.trait);
@@ -562,14 +666,17 @@ export class Sim {
   }
 }
 
-/** 0..1 similarity on the dims that matter most for getting along. */
-export function compatibility(a: CharLife, b: CharLife): number {
-  const keys = ['outgoing', 'humor', 'curious', 'meticulous', 'patient', 'romantic'] as const;
-  let d = 0;
-  for (const k of keys) d += Math.abs(a.pers.dims[k] - b.pers.dims[k]);
-  const sim = 1 - d / keys.length;
-  const warm = (a.pers.dims.empathy + b.pers.dims.empathy) / 2;
-  return Math.max(0, Math.min(1, sim * 0.7 + warm * 0.3));
+/** 0..1 chemistry (see social.ts) — kept for older callers. */
+export const compatibility = compat01;
+
+/** How likely a chat turns into a fight, given moods, tempers and the relationship. */
+export function argueChance(c: CharLife, pc: CharLife, r: Rel): number {
+  const grump = (x: CharLife) => (emotion(x) === 'grumpy' || emotion(x) === 'tired' || emotion(x) === 'hungry' ? 0.12 : 0);
+  const hot = (x: CharLife) => (x.pers.traits.includes('hothead') ? 0.06 : 0) + (x.pers.traits.includes('sharp') ? 0.04 : 0);
+  const st = stateOf(r);
+  const tone = st === 'rival' ? 0.18 : st === 'tense' ? 0.09 : st === 'close' || st === 'married' ? -0.02 : 0;
+  return Math.max(0, 0.03 + grump(c) + grump(pc) + hot(c) + hot(pc) + (c.pers.dims.confront - 0.5) * 0.06 + (r.aff < 0 ? 0.08 : 0)
+    + (r.conflict ?? 0) * 0.15 + tone - compat01(c, pc) * 0.04);
 }
 
 /** Shy, touch-shy or timid characters blush instead of beaming. */
