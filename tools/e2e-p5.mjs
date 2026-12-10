@@ -149,7 +149,7 @@ await browser.close();
 const android = path.join(root, 'android');
 if (process.env.ANDROID_HOME && fs.existsSync(path.join(android, 'gradlew')) && !process.env.SKIP_GRADLE) {
   try {
-    execFileSync(path.join(android, 'gradlew'), ['-q', '--console=plain', 'testDebugUnitTest', '--tests', 'app.ocshimeji.RealPackTest', '--rerun-tasks'], {
+    execFileSync(path.join(android, 'gradlew'), ['-q', '--no-daemon', '--console=plain', 'testDebugUnitTest', '--tests', 'app.ocshimeji.RealPackTest', '--rerun-tasks'], {
       cwd: android, env: { ...process.env, OCS_PACK: path.join(out, 'p5-pack.json') }, stdio: 'pipe', timeout: 900_000,
     });
     const xml = fs.readFileSync(path.join(android, 'app/build/test-results/testDebugUnitTest/TEST-app.ocshimeji.RealPackTest.xml'), 'utf8');
