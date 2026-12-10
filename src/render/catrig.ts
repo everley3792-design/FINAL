@@ -34,6 +34,7 @@ export class LegacyCatRig implements Rig {
   hit = { rx: 95 * K, ry: 122 * K, cy: -122 * K };
   /** height of the head top above the feet (local units) */
   top = 236 * K;
+  bare = false;
   private shadow = new Graphics();
   private ring = new Graphics();
   private flip = new Container();
@@ -229,11 +230,12 @@ export class LegacyCatRig implements Rig {
     const lift = Math.min(1, -this.hopY / 140);
     this.shadow.scale.set(1 - lift * 0.35 + sleep * 0.2 + lie * 0.5, 1 - lift * 0.35);
     this.shadow.alpha = 1 - lift * 0.5;
-    this.ring.visible = p.selected;
+    this.ring.visible = p.selected && !this.bare;
+    this.shadow.visible = !this.bare;
     if (p.selected) this.ring.alpha = 0.7 + Math.sin(t * 3) * 0.2;
 
     // sleep z's
-    if (sleeping && this.zzz.length < 3 && Math.random() < dt * 0.8) {
+    if (sleeping && !this.bare && this.zzz.length < 3 && Math.random() < dt * 0.8) {
       const z = new Text({ text: 'z', style: { fontFamily: 'Nunito, sans-serif', fontSize: 30, fontWeight: '800', fill: 0x7d8fbf } });
       z.anchor.set(0.5);
       z.position.set((60 + lie * 30) * (p.facing || 1), (-this.top + 20) * (1 - lie * 0.45));

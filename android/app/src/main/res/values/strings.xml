@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OC Shimeji</string>
+    <string name="channel_pets">桌面寵物</string>
+    <string name="pets_running">桌面寵物正在散步</string>
+    <string name="pets_running_text">點這裡回到島上；按「收回」讓牠們回家。</string>
+    <string name="pets_stop">收回</string>
+    <string name="saved">已儲存</string>
+    <string name="save_failed">儲存失敗</string>
+</resources>

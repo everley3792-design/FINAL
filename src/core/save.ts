@@ -57,6 +57,8 @@ export interface SaveDoc {
   legacy?: { importedAt: number; localStorage: Record<string, unknown>; idb: Record<string, unknown[]>; lifeMapped?: boolean };
   /** item definitions the player owns (v3 items for now; the item system arrives in P9) */
   items?: ItemDef[];
+  /** Android desktop pets last started (restarted from the settings panel). */
+  desktopPets?: { ids: string[]; size: 's' | 'm' | 'l' };
 }
 
 export const defaultSettings = (): Settings => ({

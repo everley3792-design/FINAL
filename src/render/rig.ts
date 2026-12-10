@@ -44,6 +44,8 @@ export interface Rig {
   setGait?(g: { bob: number; stride: number; swing: number }): void;
   /** Local hit radius (for input). */
   hit: { rx: number; ry: number; cy: number };
+  /** Export mode: no ground shadow, selection ring or floating fx (sprite atlas capture). */
+  bare?: boolean;
   destroy(): void;
 }
 
@@ -602,6 +604,7 @@ export class CatRig implements Rig {
 
 export class SpriteRig implements Rig {
   view = new Container();
+  bare = false;
   hit = { rx: 36, ry: 48, cy: -46 };
   private flip = new Container();
   private sprite: Sprite;
@@ -651,7 +654,8 @@ export class SpriteRig implements Rig {
     this.sprite.rotation = s * 0.06 * a + (sleep ? 0.12 : 0) + (p.body === 'pet' ? Math.sin(this.t * 6) * 0.05 : 0);
     this.flip.scale.y = sq * (1 + breath);
     this.flip.scale.x *= 1 / Math.sqrt(sq);
-    this.ring.visible = p.selected;
+    this.ring.visible = p.selected && !this.bare;
+    this.shadow.visible = !this.bare;
     this.last = p.body;
   }
 

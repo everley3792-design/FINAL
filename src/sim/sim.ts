@@ -434,6 +434,34 @@ export class Sim {
     if (c.counters.petted % 8 === 1) this.journal({ t: now, who: [a.rec.id], text: shy ? `你摸了摸${a.rec.name}，牠嚇了一跳，然後又湊了過來。` : bashful(c) ? `你摸了摸${a.rec.name}，牠害羞得把臉埋起來，尾巴卻搖個不停。` : `你摸了摸${a.rec.name}，牠舒服得瞇起了眼睛。`, sfx: '呼嚕呼嚕' });
   }
 
+  /**
+   * Interactions that happened on the Android desktop while the app was in
+   * the background (already validated and merged per character + kind).
+   * One reaction per session: twenty strokes are a good petting, not twenty.
+   */
+  desktop(e: { kind: 'pet' | 'toss' | 'wake' | 'drop'; id: string; n: number; t: number }) {
+    const c = this.doc.chars[e.id];
+    if (!c) return;
+    const now = this.clock.now();
+    const name = this.name(e.id);
+    const k = Math.min(1, Math.log2(1 + e.n) / 5);
+    c.counters['desk_' + e.kind] = (c.counters['desk_' + e.kind] ?? 0) + e.n;
+    if (e.kind === 'pet') {
+      addMoodlet(c, { id: 'petted', text: '在桌面上被你摸摸', emo: 'happy', v: 0.12 + 0.12 * k, hours: 3 }, now);
+      c.needs.social = clamp(c.needs.social + 0.04 + 0.08 * k);
+      c.needs.comfort = clamp(c.needs.comfort + 0.03 + 0.05 * k);
+      c.counters.petted = (c.counters.petted ?? 0) + e.n;
+      this.journal({ t: now, who: [e.id], text: bashful(c) ? `${name}在你的桌面上散步，被你摸了 ${e.n} 下，害羞得一直躲到視窗後面。` : `${name}在你的桌面上散步，被你摸了 ${e.n} 下，心情好得不得了。`, sfx: '呼嚕呼嚕', note: '桌面寵物' });
+    } else if (e.kind === 'toss') {
+      const dizzy = e.n >= 4;
+      addMoodlet(c, dizzy ? { id: 'tossed', text: '在桌面上被拋來拋去', emo: 'grumpy', v: -0.08, hours: 1 } : { id: 'tossed', text: '在桌面上飛了一下', emo: 'excited', v: 0.06, hours: 1 }, now);
+      c.needs.fun = clamp(c.needs.fun + (dizzy ? 0.02 : 0.06));
+      this.journal({ t: now, who: [e.id], text: dizzy ? `${name}在桌面上被你拋了 ${e.n} 次，頭暈暈的，有點不高興。` : `${name}在桌面上被你拋起來，落地時還轉了一圈。`, sfx: dizzy ? '咕嚕咕嚕……' : '咻——', note: '桌面寵物' });
+    } else if (e.kind === 'wake') {
+      addMoodlet(c, { id: 'woken', text: '在桌面上睡覺被吵醒', emo: 'tired', v: -0.05, hours: 1 }, now);
+    }
+  }
+
   // ---------------------------------------------------------------- daily & offline
 
   private daily() {

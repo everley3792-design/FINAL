@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { game } from '../game';
 import { Sheet } from './Sheet';
 import type { Weather, Season } from '../core/clock';
@@ -12,6 +12,7 @@ import { Creator } from './onboard/Creator';
 import { HomeEditor } from './onboard/HomeEditor';
 import { recordFromDraft } from '../sim/create';
 import { PalsPanel, StatusPanel, swatch } from './Pals';
+import { native } from '../bridge/native';
 
 type Tab = 'home' | 'pals' | 'world' | 'create' | 'daily';
 type Panel = null | 'clock' | 'settings' | 'pals' | 'world' | 'create' | 'daily';
@@ -62,6 +63,15 @@ export function App() {
 
   const [editHome, setEditHome] = useState(false);
   const phase = game.phase.value;
+  // Android back button closes the open sheet first
+  useEffect(() => {
+    const onBack = (e: Event) => {
+      if (editHome) { setEditHome(false); e.preventDefault(); }
+      else if (panel) { setPanel(null); setTab('home'); e.preventDefault(); }
+    };
+    window.addEventListener('ocs:back', onBack);
+    return () => window.removeEventListener('ocs:back', onBack);
+  }, [panel, editHome]);
   const go = (t: Tab) => {
     game.haptic(6);
     if (t === 'daily') game.guideEvent('daily');
@@ -238,6 +248,7 @@ function SettingsPanel({ st, onEditHome }: { st: Settings; onEditHome: () => voi
           <button class={!st.haptics ? 'on' : ''} onClick={() => set({ haptics: false })}>關</button>
         </div>
       </div>
+      {game.nativeState.value.available && <DesktopPetsField />}
       <div class="field"><span>家</span>
         <button class="btn ghost" onClick={onEditHome}>換房子或搬家</button>
       </div>
@@ -249,14 +260,58 @@ function SettingsPanel({ st, onEditHome }: { st: Settings; onEditHome: () => voi
   );
 }
 
+/** Android only: pick up to 3 characters to walk around on the phone's home screen. */
+function DesktopPetsField() {
+  const ns = game.nativeState.value;
+  const saved = game.doc.desktopPets;
+  const [ids, setIds] = useState<string[]>(saved?.ids ?? game.roster.value.slice(0, 1).map((c) => c.id));
+  const [size, setSize] = useState<'s' | 'm' | 'l'>(saved?.size ?? 'm');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const toggle = (id: string) => setIds((v) => (v.includes(id) ? v.filter((x) => x !== id) : v.length >= 3 ? v : [...v, id]));
+  const start = async () => {
+    setBusy(true);
+    setMsg('正在準備角色的桌面動畫……');
+    const err = await game.startDesktopPets(ids, size);
+    setBusy(false);
+    setMsg(err ?? '已放到桌面上。回到主畫面就能看到牠們；打開這個 App 時，牠們會先回家。');
+  };
+  return (
+    <div class="field"><span>桌面寵物（最多 3 隻）</span>
+      <div class="chips">
+        {game.roster.value.map((c) => (
+          <button key={c.id} class={`pill ${ids.includes(c.id) ? "on" : ""}`} aria-pressed={ids.includes(c.id)} onClick={() => toggle(c.id)}>{c.name}</button>
+        ))}
+      </div>
+      <div class="seg">
+        {([['s', '小'], ['m', '中'], ['l', '大']] as const).map(([k, l]) => <button key={k} class={size === k ? 'on' : ''} onClick={() => setSize(k)}>{l}</button>)}
+      </div>
+      <div class="row2">
+        <button class="btn ghost" disabled={!ns.running} onClick={() => { game.stopDesktopPets(); setMsg('桌面寵物已收回。'); }}>收回</button>
+        <button class="btn primary" disabled={busy || !ids.length} onClick={start}>{ns.running ? '更新桌面寵物' : '放到桌面上'}</button>
+      </div>
+      {!ns.overlay && <p class="hint">需要「顯示在其他應用程式上層」權限；第一次按下時會帶你到系統設定。</p>}
+      {msg && <p class="hint" role="status">{msg}</p>}
+    </div>
+  );
+}
+
 function BackupField() {
   const [msg, setMsg] = useState<string | null>(null);
   const exp = async () => {
     const b = await game.exportBackup();
+    const d = new Date();
+    const name = `ocshimeji-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
+    // Android WebView can't download blob: URLs → hand the bytes to the system "save as" picker
+    if (native.available) {
+      const url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(b); });
+      native.saveFile(name, 'application/json', url.slice(url.indexOf(',') + 1));
+      setMsg('請在系統視窗選擇要存放備份的位置。');
+      return;
+    }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(b);
-    const d = new Date();
-    a.download = `ocshimeji-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     setMsg('已匯出備份檔。');

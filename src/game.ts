@@ -22,6 +22,8 @@ import { budgetFor } from './core/quality';
 import { Stage, type CamMode } from './render/stage';
 import { bashful, Sim } from './sim/sim';
 import { newLifeDoc } from './sim/life';
+import { native, parseEvents, summarize } from './bridge/native';
+import { bakeAtlas, type PetAtlas } from './bridge/atlas';
 
 export interface ClockView { hm: string; date: string; phase: string; weather: Weather; season: Season; speed: number; paused: boolean; hour: number }
 
@@ -61,6 +63,8 @@ export class Game {
   guide = signal<{ step: number; done: boolean } | null>(null);
   /** what the camera shows: place on screen + camera mode */
   view = signal<{ place: Place; mode: CamMode }>({ place: 'out', mode: 'follow' });
+  /** Android shell state (desktop pets); `available` is false in a browser. */
+  nativeState = signal({ available: native.available, overlay: false, running: false });
 
   async boot(worldHost: HTMLElement) {
     let doc = await this.store.load().catch(() => null);
@@ -132,6 +136,10 @@ export class Game {
     this.bindInput();
     this.ready = true;
     setTimeout(() => pruneRasterCache(), 12_000);
+    if (native.available) {
+      this.ingestPetEvents();
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) this.ingestPetEvents(); });
+    }
     this.guide.value = doc.guide ?? null;
     this.phase.value = doc.onboarded ? 'play' : 'onboard';
     let persistTick = 0;
@@ -152,27 +160,27 @@ export class Game {
       }
     }, 1000);
 
-    const flush = () => {
-      this.stage.actors.forEach((a) => a.persist());
-      this.store.schedule(this.doc, 0);
-      void this.store.flush();
-    };
+    const flush = () => this.flushNow();
     document.addEventListener('visibilitychange', () => document.hidden && flush());
     window.addEventListener('pagehide', flush);
   }
 
   // ---------------------------------------------------------- characters
 
-  private async spawn(rec: CharacterRecord) {
-    let rig: Rig | undefined;
+  /** `px` = output pixels per rig-local unit; `spriteH` = local height of imported art. */
+  private async makeRig(rec: CharacterRecord, px: number, spriteH?: number): Promise<Rig> {
     if (rec.art) {
       try {
         const blob = await this.store.getAsset(rec.art.asset);
-        if (blob) rig = new SpriteRig(Texture.from(await createImageBitmap(blob)), rec.art.w, rec.art.h);
+        if (blob) return new SpriteRig(Texture.from(await createImageBitmap(blob)), rec.art.w, rec.art.h, spriteH);
       } catch { /* fall back to the cat rig */ }
     }
     // the original v3 cat art, sliced into animatable layers
-    rig ??= await LegacyCatRig.create(rec.look as unknown as Record<string, unknown>, this.stage.texPx * (290 / 260) * 1.25);
+    return LegacyCatRig.create(rec.look as unknown as Record<string, unknown>, px * (290 / 260) * 1.25);
+  }
+
+  private async spawn(rec: CharacterRecord) {
+    const rig = await this.makeRig(rec, this.stage.texPx);
     const a = new Actor(rec, rig);
     this.stage.addActor(a);
     return a;
@@ -466,7 +474,91 @@ export class Game {
   }
 
   haptic(ms = 8) {
-    if (this.doc.settings.haptics && navigator.vibrate) try { navigator.vibrate(ms); } catch { /* ignore */ }
+    if (!this.doc.settings.haptics) return;
+    if (native.available) return native.vibrate(ms);
+    if (navigator.vibrate) try { navigator.vibrate(ms); } catch { /* ignore */ }
+  }
+
+  /** Persist everything now (Android onPause, pagehide). */
+  flushNow() {
+    this.stage.actors.forEach((a) => a.persist());
+    this.store.schedule(this.doc, 0);
+    void this.store.flush();
+  }
+
+  /** Android back button: close the top-most UI layer. Returns false when there was none. */
+  back(): boolean {
+    const ev = new Event('ocs:back', { cancelable: true });
+    window.dispatchEvent(ev);
+    if (ev.defaultPrevented) return true;
+    if (this.menu.value) { this.menu.value = null; return true; }
+    if (this.statusOf.value) { this.statusOf.value = null; return true; }
+    return false;
+  }
+
+  // ---------------------------------------------------------- Android desktop pets
+
+  refreshNative() {
+    if (!native.available) return;
+    this.nativeState.value = { available: true, overlay: native.canOverlay(), running: native.petsRunning() };
+  }
+
+  /** Bake atlases for the chosen characters (max 3) into the pack the overlay plays. */
+  async buildPetPack(ids: string[], size: 's' | 'm' | 'l' = 'm'): Promise<string> {
+    const px = 150 / 263; // ≈150 px tall cat per frame; native scales by density
+    const pets: PetAtlas[] = [];
+    for (const id of ids.slice(0, 3)) {
+      const rec = this.doc.characters.find((c) => c.id === id);
+      if (!rec) continue;
+      const rig = await this.makeRig(rec, px, 250);
+      try {
+        const life = this.doc.life?.chars[id];
+        const d = life?.pers.dims;
+        const baked = await bakeAtlas(this.stage.app.renderer, rig, px);
+        pets.push({
+          v: 1, id, name: rec.name.slice(0, 24), ...baked,
+          traits: {
+            energy: d ? Math.round(((d.outgoing + d.impulsive) / 2) * 100) / 100 : 0.5,
+            social: d ? Math.round(d.outgoing * 100) / 100 : 0.5,
+            shy: life ? bashful(life) : false,
+          },
+        });
+      } finally { rig.destroy(); }
+    }
+    return JSON.stringify({ v: 1, size, pets });
+  }
+
+  /** Returns null on success or a message for the player. */
+  async startDesktopPets(ids: string[], size: 's' | 'm' | 'l' = 'm'): Promise<string | null> {
+    if (!native.available) return '桌面寵物只能在 Android App 裡使用。';
+    if (!ids.length) return '先選一個要放到桌面上的角色。';
+    if (!native.canOverlay()) {
+      native.requestOverlay();
+      return '請在系統設定裡允許「顯示在其他應用程式上層」，回來後再按一次。';
+    }
+    this.stage.actors.forEach((a) => a.persist());
+    const err = native.startPets(await this.buildPetPack(ids, size));
+    this.refreshNative();
+    if (!err) { this.doc.desktopPets = { ids: ids.slice(0, 3), size }; this.save(); }
+    return err === null ? null : err === 'no-permission' ? '還沒有取得懸浮視窗權限。' : `無法啟動桌面寵物（${err}）。`;
+  }
+
+  stopDesktopPets() {
+    native.stopPets();
+    this.ingestPetEvents();
+    this.refreshNative();
+  }
+
+  /** Apply what happened on the desktop while the app was away (validated, merged, once). */
+  ingestPetEvents() {
+    if (!native.available || !this.ready) return;
+    this.refreshNative();
+    const known = new Set(this.doc.characters.map((c) => c.id));
+    const ev = summarize(parseEvents(native.drainEvents(), known));
+    if (!ev.length) return;
+    for (const e of ev) this.sim.desktop(e);
+    this.lifeVer.value++;
+    this.save();
   }
 }
 
