@@ -16,7 +16,7 @@ import type { Place } from '../world/space';
 import { emotion, rel, urgency, type CharLife, type LifeDoc, type Need } from './life';
 import { TRAIT } from './personality';
 import { SPOT } from '../world/spots';
-import { stateOf } from './social';
+import { avoids, stateOf } from './social';
 
 export interface Agent {
   id: string;
@@ -117,7 +117,11 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
 
     if (a.at !== 'partner') {
       const sp = a.at !== 'wander' && a.at !== 'here' ? SPOT.get(a.at) : null;
-      if (sp) s *= distanceFactor(self, sp.use[0].x, sp.use[0].y, sp.place);
+      if (sp) {
+        s *= distanceFactor(self, sp.use[0].x, sp.use[0].y, sp.place);
+        // don't go where someone you're not speaking to is hanging out
+        for (const o of others) if (o.id !== self.id && o.place === sp.place && avoids(doc, self.id, o.id) && Math.hypot(o.x - sp.use[0].x, o.y - sp.use[0].y) < 240) s *= 0.25;
+      }
       else if (a.at === 'wander' && self.place === 'home') s *= 0.8;
       out.push({ act: a, score: s * (0.85 + rand() * 0.3) });
       continue;

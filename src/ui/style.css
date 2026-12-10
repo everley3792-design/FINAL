@@ -353,3 +353,22 @@ input[type="range"] { width: 100%; height: 32px; accent-color: var(--accent); }
 .guide-t b { font-size: 15px; }
 .guide-t span { font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
 .guide-b { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: flex-end; }
+
+/* ---- 小劇場 */
+.theater { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+.theater .lb { position: absolute; left: 0; right: 0; background: #1d1813; color: #fbf4e6; display: flex; align-items: center; padding: 0 16px; }
+.theater .lb.top { animation: lb-top 0.6s ease-out backwards; }
+.theater .lb.bottom { animation: lb-bottom 0.6s ease-out backwards; }
+.theater .lb.top { top: 0; height: calc(72px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); justify-content: space-between; }
+.theater .lb.bottom { bottom: 0; min-height: calc(112px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); justify-content: center; text-align: center; }
+.theater .lb p { margin: 0; font-size: 16px; line-height: 1.7; max-width: 30em; animation: cap-in 0.5s ease-out both; }
+.theater .lb .sfx { margin-left: 8px; opacity: 0.7; font-style: italic; }
+.th-title { font-weight: 800; font-size: 14px; letter-spacing: 0.08em; display: flex; flex-direction: column; }
+.th-title small { font-weight: 400; font-size: 12px; opacity: 0.7; letter-spacing: 0; }
+.th-skip { pointer-events: auto; min-height: 44px; min-width: 64px; padding: 0 16px; border-radius: 999px; background: rgba(251, 244, 230, 0.14); color: inherit; font-weight: 700; }
+@keyframes lb-top { from { transform: translateY(-100%); } to { transform: none; } }
+@keyframes lb-bottom { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes cap-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .theater .lb, .theater .lb p { animation: none; } }
+.hud.cine > *:not(.theater) { visibility: hidden; opacity: 0; animation: none; }
+.hud.cine .toast-card { animation: none; }

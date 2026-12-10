@@ -5,7 +5,7 @@
  */
 import type { GameClock } from '../core/clock';
 import type { CharacterRecord } from './character';
-import { Actor, randomSpot, walkable } from '../world/actor';
+import { Actor, clearPath, randomSpot, walkable } from '../world/actor';
 import { SPOT } from '../world/spots';
 import { ACTION, indoor, narrate, placeOf, type ActionDef, type WorldView } from './actions';
 import type { Place } from '../world/space';
@@ -16,10 +16,11 @@ import {
 } from './life';
 import { derivePersonality, gaitParams } from './personality';
 import {
-  chatBeat, compat01, dailySocial, duePlans, fight, grow, keepPlan, makeUp, meet, nameFor, relOf, resolveRel, setIdentity, stateOf,
+  avoids, chatBeat, compat01, dailySocial, duePlans, fight, grow, keepPlan, makeUp, meet, nameFor, relOf, resolveRel, setIdentity, stateOf, witnessJealousy,
   type SocialCtx,
 } from './social';
 import type { Face } from '../render/rig';
+import type { SceneKind } from '../content/theater';
 
 const TICK = 0.1; // seconds of real time per sim step
 const HOUR = 3_600_000;
@@ -45,6 +46,10 @@ export class Sim {
   onChange?: () => void;
   /** settings: may characters fall in love (global switch) */
   romanceOn: () => boolean = () => true;
+  /** a big moment happened live (小劇場 hook) */
+  onScene?: (kind: SceneKind, a: string, b: string) => void;
+  /** characters a scene is directing: the sim keeps its hands off them */
+  private held = new Set<string>();
   /** randomness source (tests inject a seeded one) */
   rand: () => number = Math.random;
 
@@ -96,6 +101,7 @@ export class Sim {
       name: (id) => this.name(id),
       journal: (e) => this.journal(note ? { ...e, note: e.note ? `${note}・${e.note}` : note } : e),
       romance: this.romanceOn(),
+      scene: at === undefined ? this.onScene : undefined,
       witnesses: (a, b) => {
         const A = this.actors();
         const pa = A.find((x) => x.rec.id === a);
@@ -145,6 +151,7 @@ export class Sim {
   /** Once per real second: moods → faces, emotes, cleanup. */
   private second(now: number) {
     this.runPlans(now);
+    this.keepApart(now);
     for (const a of this.actors()) {
       const c = this.doc.chars[a.rec.id];
       if (!c) continue;
@@ -169,6 +176,39 @@ export class Sim {
     this.onChange?.();
   }
 
+  private apartAt = new Map<string, number>();
+  /**
+   * Cut ties or a cold war: when the two end up close on the island, they turn
+   * away; the one less willing to face it walks off (if just idling about).
+   */
+  private keepApart(now: number) {
+    const A = this.actors();
+    for (let i = 0; i < A.length; i++) for (let j = i + 1; j < A.length; j++) {
+      const a = A[i], b = A[j];
+      if (a.place !== b.place || a.hidden || b.hidden || Math.hypot(a.x - b.x, a.y - b.y) > 170) continue;
+      if (!avoids(this.doc, a.rec.id, b.rec.id) || this.held.has(a.rec.id) || this.held.has(b.rec.id)) continue;
+      const key = a.rec.id + '|' + b.rec.id;
+      if (now - (this.apartAt.get(key) ?? 0) < 90_000 * this.clock.s.speed) continue;
+      this.apartAt.set(key, now);
+      const ca = this.doc.chars[a.rec.id], cb = this.doc.chars[b.rec.id];
+      if (!ca || !cb) continue;
+      const [go, stay] = ca.pers.dims.confront <= cb.pers.dims.confront ? [a, b] : [b, a];
+      for (const [x, o] of [[go, stay], [stay, go]] as const) {
+        if (x.body === 'sleep' || x.controlled) continue;
+        if (this.doc.chars[x.rec.id]?.act) { x.emote('💢'); continue; }
+        const away: 1 | -1 = x.x >= o.x ? 1 : -1;
+        const cmds: Parameters<Actor['plan']>[0] = [{ k: 'act', body: 'idle', face: 'grumpy', dur: 1.4, facing: away }];
+        if (x === go) {
+          const p = randomSpot(x.place);
+          if (walkable(x.x + away * 260, x.y, x.place, 30) && clearPath(x.x, x.y, x.x + away * 260, x.y, x.place)) cmds.push({ k: 'walk', x: x.x + away * 260, y: x.y });
+          else cmds.push({ k: 'walk', x: p.x, y: p.y });
+        }
+        x.plan(cmds);
+      }
+      go.say(this.rand() < 0.5 ? '哼。' : '……', 2);
+    }
+  }
+
   /** Plans whose time has come: everyone free heads there; the meeting itself is the social engine's. */
   private runPlans(now: number) {
     for (const plan of duePlans(this.doc, now)) {
@@ -177,7 +217,7 @@ export class Sim {
       for (const id of all) {
         const a = this.actors().find((x) => x.rec.id === id);
         const c = this.doc.chars[id];
-        if (!c) continue;
+        if (!c || this.held.has(id)) continue;
         if (!a) { if (!inBedTime(this.clock.hour(), c.pers.traits)) present.push(id); continue; }
         const busy = a.body === 'sleep' || c.act?.by === 'player' || a.controlled;
         if (busy && !(c.pers.dims.responsible > 0.6 && a.body !== 'sleep')) continue;
@@ -198,7 +238,7 @@ export class Sim {
       const interruptible = !d || (!d.social && !indoor(d) && !d.tags.includes('eat') && d.body !== 'sleep' && c.act?.by !== 'player');
       return {
         id: a.rec.id, name: a.rec.name, life: c, x: a.x, y: a.y, place: a.place,
-        approachable: !!c && !a.culled && !a.controlled && a.body !== 'sleep' && interruptible,
+        approachable: !!c && !a.culled && !a.controlled && a.body !== 'sleep' && interruptible && !this.held.has(a.rec.id),
         prefs: prefsFromLikes(a.rec.persona.likes, a.rec.persona.dislikes),
       };
     }).filter((g) => g.life);
@@ -212,9 +252,19 @@ export class Sim {
     return scoreAll(self, ags, this.world(), this.doc, this.recent.get(id) ?? []);
   }
 
+  /** Hand characters to a scene (finishing whatever they were doing), or take them back. */
+  hold(ids: string[], on: boolean) {
+    for (const id of ids) {
+      if (!on) { this.held.delete(id); continue; }
+      this.held.add(id);
+      const a = this.actors().find((x) => x.rec.id === id);
+      if (a) this.finish(a, false);
+    }
+  }
+
   private decide(a: Actor) {
     const c = this.doc.chars[a.rec.id];
-    if (!c || c.act) return;
+    if (!c || c.act || this.held.has(a.rec.id)) return;
     const ch = pick(this.choices(a.rec.id));
     if (ch) this.execute(a, ch, 'ai');
     else this.stroll(a);
@@ -404,6 +454,11 @@ export class Sim {
           remember(c, { t: now, kind: 'first', text: `第一次和${B}${def.label}`, with: [partnerId], emo: 'happy', importance: 0.5 });
           remember(pc, { t: now, kind: 'first', text: `第一次和${A}${def.label}`, with: [a.rec.id], emo: 'happy', importance: 0.5 });
         }
+        // somebody's sweetheart may be watching…
+        for (const x of witnessJealousy(ctx, a.rec.id, partnerId, ctx.witnesses?.(a.rec.id, partnerId) ?? [])) {
+          const w = this.actors().find((o) => o.rec.id === x);
+          if (w && w.body !== 'sleep') { w.say('哼……', 2.4); w.baseFace = 'grumpy'; }
+        }
         // the conversation may turn into a little story (nickname, secret, gossip, invitation…)
         if (def.social === 'chat' || def.social === 'play' || def.social === 'share') {
           const beat = chatBeat(ctx, a.rec.id, partnerId);
@@ -592,6 +647,7 @@ export class Sim {
           const told = kind === 'makeup' && makeUp(ctx, g.id, ch.partner);
           grow(ctx, g.id, ch.partner, kind === 'makeup' ? 'makeup' : kind);
           if (told) continue;
+          if (kind !== 'care' && kind !== 'makeup') witnessJealousy(ctx, g.id, ch.partner, ids.filter((x) => x !== g.id && x !== ch.partner && !busy.has(x) && this.rand() < 0.25));
           if ((kind === 'chat' || kind === 'play' || kind === 'share') && chatBeat(ctx, g.id, ch.partner)) continue;
         }
         if (!quiet && lines.length < 6 && this.rand() < 0.25) {

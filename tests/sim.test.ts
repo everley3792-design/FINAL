@@ -3,6 +3,7 @@ import { archetype, derivePersonality, normTraits, gaitParams } from '../src/sim
 import { addMoodlet, dailyHealth, emotion, growthCheck, moodValue, newCharLife, newLifeDoc, NEEDS, remember, fadeMemories, tickNeeds, urgency } from '../src/sim/life';
 import { inBedTime, pick, prefsFromLikes, scoreAll, type Agent } from '../src/sim/brain';
 import type { WorldView } from '../src/sim/actions';
+import { SPOT } from '../src/world/spots';
 import { compatibility } from '../src/sim/sim';
 
 const pers = (id = 'a', traits: string[] = [], sl: Record<string, number> = {}) => derivePersonality(id, sl, traits);
@@ -103,6 +104,16 @@ describe('utility AI', () => {
     remember(a.life, { t: 0, kind: 'argue', text: 'x', with: ['b'], emo: 'grumpy', importance: 0.6 });
     doc.rels['a|b'] = { fam: 0.3, aff: -0.1, last: 0, chats: 2, fight: { t: 0, cold: true, by: 'b' } };
     expect(scoreAll(a, [a, b], day, doc, [], () => 0.5).some((c) => c.act.id === 'makeup')).toBe(true);
+  });
+  it('spots where someone you are not speaking to hangs out lose their appeal', () => {
+    const a = agent('a', [], { comfort: 0.1 }), b = agent('b');
+    const doc = newLifeDoc(0);
+    const bench = (xs: Agent[]) => scoreAll(a, xs, day, doc, [], () => 0.5).find((c) => c.act.id === 'bench')!.score;
+    const spot = SPOT.get('bench')!.use[0];
+    Object.assign(b, { x: spot.x, y: spot.y, approachable: false });
+    const calm = bench([a, b]);
+    doc.rels['a|b'] = { fam: 0.3, aff: -0.5, last: 0, chats: 3, state: 'cut' };
+    expect(bench([a, b])).toBeLessThan(calm * 0.5);
   });
   it('recently repeated actions are penalised; pick is among top three', () => {
     const a = agent('a', [], { hunger: 0.05 });

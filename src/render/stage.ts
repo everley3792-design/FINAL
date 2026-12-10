@@ -367,8 +367,16 @@ export class Stage {
     return id ? this.actors.find((a) => a.rec.id === id) ?? null : null;
   }
 
+  /** 小劇場 framing: while set, it overrides every camera mode. */
+  cine: { x: number; y: number; z: number } | null = null;
+  setCine(t: { x: number; y: number; z: number; place: Place } | null) {
+    if (t && t.place !== this.viewPlace && !this.pendingView) this.setView(t.place);
+    this.cine = t ? { x: t.x, y: t.y, z: t.z } : null;
+  }
+
   private updateTarget(dt: number) {
     const c = this.cam;
+    if (this.cine) { c.tx = this.cine.x; c.ty = this.cine.y; c.tz = this.cine.z; return; }
     if (c.mode === 'auto') {
       c.autoAt -= dt;
       const sp = Actor.speaking;

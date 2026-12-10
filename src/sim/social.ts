@@ -21,6 +21,7 @@ import {
   type CharLife, type Circle, type Identity, type JournalEntry, type LifeDoc, type Plan, type Proposal,
   type Rel, type RelAct, type RelState, type Rumor, type Secret,
 } from './life';
+import type { SceneKind } from '../content/theater';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -35,6 +36,8 @@ export interface SocialCtx {
   romance: boolean;
   /** who is around to witness a scene (live: nearby actors; offline: anyone) */
   witnesses?: (a: string, b: string) => string[];
+  /** live only: a big moment worth staging as a 小劇場 */
+  scene?: (kind: SceneKind, a: string, b: string) => void;
 }
 
 // ------------------------------------------------------------ labels
@@ -416,9 +419,11 @@ export function makeUp(ctx: SocialCtx, a: string, b: string, mediator?: string):
       ? `在${ctx.name(mediator)}的牽線下，絕交了 ${days || '好幾'} 天的${A}和${B}終於又說話了。`
       : `絕交了 ${days || '好幾'} 天之後，${A}先開口跟${B}打了招呼。兩個人都有點不好意思。`, { star: true, sfx: '那個……' });
     for (const x of [a, b]) remember(ctx.doc.chars[x], { t: ctx.now, kind: 'reconcile', text: `和${x === a ? B : A}重新開始`, with: [x === a ? b : a], emo: 'content', importance: 0.8 });
+    ctx.scene?.('reconcile', a, b);
     return true;
   } else if (days >= 1) {
     ctx.journal({ t: ctx.now, who: [a, b], text: `冷戰了 ${days} 天，${A}和${B}終於和好了。`, sfx: '呼——', star: true });
+    ctx.scene?.('makeup', a, b);
     return true;
   }
   return false;
@@ -802,6 +807,7 @@ export function resolveRel(ctx: SocialCtx, p: Proposal, choice: 'accept' | 'decl
         });
         rumor(ctx, 'couple', [a, b], `聽說${A}和${B}在交往`, []);
         jealousy(ctx, a, b);
+        ctx.scene?.('confess_yes', a, b);
       } else {
         add(r, 'romance', a, -0.2);
         addMoodlet(ca, { id: 'rejected', text: `被${B}婉拒了`, emo: 'sad', v: -0.35, hours: 18, src: b }, ctx.now);
@@ -809,6 +815,7 @@ export function resolveRel(ctx: SocialCtx, p: Proposal, choice: 'accept' | 'decl
         addMoodlet(cb, { id: 'awkward', text: `不知道怎麼面對${A}`, emo: 'embarrassed', v: -0.1, hours: 8, src: a }, ctx.now);
         if (stateOf(r) === 'crush') to(ctx, r, a, b, 'friend', 'rejected');
         ctx.journal({ t: ctx.now, who: [a, b], text: `${A}向${B}告白了……${B}低著頭說：「我們還是當好朋友吧。」`, sfx: '啪嚓', star: true });
+        ctx.scene?.('confess_no', a, b);
       }
       break;
     }
@@ -816,9 +823,11 @@ export function resolveRel(ctx: SocialCtx, p: Proposal, choice: 'accept' | 'decl
       if (r.aff >= 0.6 && rb >= 0.5) {
         to(ctx, r, a, b, 'engaged', 'proposed', `${A}單膝跪下拿出戒指——${B}哭著說了「好」！`, { star: true, sfx: '喀噠……噗通！' });
         both((c, _s, o) => remember(c, { t: ctx.now, kind: 'engaged', text: `和${ctx.name(o)}訂婚了`, with: [o], emo: 'excited', importance: 1, pinned: true }));
+        ctx.scene?.('propose_yes', a, b);
       } else {
         r.aff = pct(r.aff - 0.03);
         ctx.journal({ t: ctx.now, who: [a, b], text: `${A}向${B}求婚，${B}說：「再給我一點時間好嗎？」`, sfx: '欸……', star: true });
+        ctx.scene?.('propose_wait', a, b);
       }
       break;
     case 'wed':
@@ -828,6 +837,7 @@ export function resolveRel(ctx: SocialCtx, p: Proposal, choice: 'accept' | 'decl
         remember(c, { t: ctx.now, kind: 'wedding', text: `和${ctx.name(o)}的婚禮`, with: [o], emo: 'excited', importance: 1, pinned: true });
       });
       for (const [id, c] of Object.entries(ctx.doc.chars)) if (id !== a && id !== b) addMoodlet(c, { id: 'guest', text: `參加了${A}和${B}的婚禮`, emo: 'happy', v: 0.15, hours: 12 }, ctx.now);
+      ctx.scene?.('wedding', a, b);
       break;
     case 'breakup':
     case 'divorce':
@@ -840,6 +850,7 @@ export function resolveRel(ctx: SocialCtx, p: Proposal, choice: 'accept' | 'decl
         remember(c, { t: ctx.now, kind: p.act!, text: `和${ctx.name(o)}分開`, with: [o], emo: 'sad', importance: 0.9 });
       });
       rumor(ctx, 'breakup', [a, b], `聽說${A}和${B}分手了`, []);
+      ctx.scene?.('breakup', a, b);
       break;
     case 'cut':
       to(ctx, r, a, b, 'cut', 'cut', isFamily(r) ? `${A}和${B}鬧翻了，誰都不肯先低頭。` : `${A}和${B}絕交了。`, { star: true, sfx: '砰！' });
@@ -849,6 +860,7 @@ export function resolveRel(ctx: SocialCtx, p: Proposal, choice: 'accept' | 'decl
         addMoodlet(c, { id: 'cut', text: `和${ctx.name(o)}絕交了`, emo: 'grumpy', v: -0.3, hours: 36, src: o }, ctx.now);
         remember(c, { t: ctx.now, kind: 'cut', text: `和${ctx.name(o)}絕交`, with: [o], emo: 'grumpy', importance: 0.9 });
       });
+      ctx.scene?.('cut', a, b);
       break;
   }
 }
@@ -869,6 +881,43 @@ function jealousy(ctx: SocialCtx, a: string, b: string) {
       }
     }
   }
+}
+
+/**
+ * Someone saw their sweetheart having a lovely time with somebody else.
+ * Jealous or clingy characters take it to heart (at most once a day per pair);
+ * returns who got jealous so the live sim can show it.
+ */
+export function witnessJealousy(ctx: SocialCtx, a: string, b: string, seen: string[]): string[] {
+  const hurt: string[] = [];
+  for (const x of seen) {
+    const c = ctx.doc.chars[x];
+    if (!c || x === a || x === b) continue;
+    const touchy = c.pers.traits.includes('jealous') || c.pers.traits.includes('possessive') || c.pers.dims.clingy > 0.7;
+    if (!touchy) continue;
+    for (const [lover, other] of [[a, b], [b, a]]) {
+      const r = ctx.doc.rels[relKey(x, lover)];
+      if (!r || !ROMANTIC.includes(stateOf(r))) continue;
+      const ro = ctx.doc.rels[relKey(lover, other)];
+      if (ro && (isFamily(ro) || ROMANTIC.includes(stateOf(ro)))) continue; // family isn't a threat; an existing couple is another story
+      if (c.moodlets.some((m) => m.id === 'jealous' && m.src === lover)) continue;
+      addMoodlet(c, { id: 'jealous', text: `看到${ctx.name(lover)}和${ctx.name(other)}很要好`, emo: 'grumpy', v: -0.2, hours: 24, src: lover }, ctx.now);
+      r.conflict = clamp((r.conflict ?? 0) + 0.12);
+      const rx = relOf(ctx.doc, x, other);
+      rx.aff = pct(rx.aff - 0.06);
+      rx.conflict = clamp((rx.conflict ?? 0) + 0.1);
+      remember(c, { t: ctx.now, kind: 'jealous', text: `看到${ctx.name(lover)}和${ctx.name(other)}很要好，心裡酸酸的`, with: [lover, other], emo: 'grumpy', importance: 0.55 });
+      ctx.journal({ t: ctx.now, who: [x, lover, other], text: `${ctx.name(x)}遠遠看著${ctx.name(lover)}和${ctx.name(other)}有說有笑，嘴巴嘟得老高。`, sfx: '哼……', star: true });
+      hurt.push(x);
+    }
+  }
+  return hurt;
+}
+
+/** Two who don't want to see each other right now (cut ties, or a cold war). */
+export function avoids(doc: LifeDoc, a: string, b: string) {
+  const r = doc.rels[relKey(a, b)];
+  return !!r && (stateOf(r) === 'cut' || !!r.fight?.cold);
 }
 
 /** For speech bubbles: how `by` calls `of` (nickname or name). */

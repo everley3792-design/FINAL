@@ -3,7 +3,7 @@ import { derivePersonality } from '../src/sim/personality';
 import { newCharLife, newLifeDoc, type JournalEntry, type LifeDoc } from '../src/sim/life';
 import {
   chemistry, dailySocial, evaluate, fight, grow, invite, keepPlan, makeUp, relLabel, relOf, resolveRel,
-  romanceAllowed, setIdentity, stateOf, chatBeat, type SocialCtx,
+  romanceAllowed, setIdentity, stateOf, chatBeat, witnessJealousy, avoids, type SocialCtx,
 } from '../src/sim/social';
 
 const DAY = 86_400_000;
@@ -149,5 +149,33 @@ describe('invitations', () => {
     keepPlan(ctx, p2, ['a']);
     expect(p2.status).toBe('missed');
     expect(doc.chars.a.moodlets.some((m) => m.id === 'stood_up')).toBe(true);
+  });
+});
+
+describe('jealousy and keeping apart', () => {
+  it('a jealous sweetheart who sees a lovely chat sulks (once a day), a calm one does not', () => {
+    const { doc, ctx, log } = world({ x: ['jealous'], y: ['gentle'], a: [], b: [] });
+    Object.assign(relOf(doc, 'x', 'a'), { state: 'dating', fam: 0.7, aff: 0.8, met: 1 });
+    Object.assign(relOf(doc, 'y', 'b'), { state: 'dating', fam: 0.7, aff: 0.8, met: 1 });
+    expect(witnessJealousy(ctx, 'a', 'b', ['x', 'y'])).toEqual(['x']);
+    expect(doc.chars.x.moodlets.some((m) => m.id === 'jealous')).toBe(true);
+    expect(relOf(doc, 'x', 'a').conflict).toBeGreaterThan(0);
+    expect(relOf(doc, 'x', 'b').aff).toBeLessThan(0);
+    expect(log.some((e) => /嘴巴嘟得老高/.test(e.text))).toBe(true);
+    expect(witnessJealousy(ctx, 'a', 'b', ['x'])).toEqual([]);
+  });
+  it('family time is no reason for jealousy', () => {
+    const { doc, ctx } = world({ x: ['jealous'], a: [], b: [] });
+    Object.assign(relOf(doc, 'x', 'a'), { state: 'dating', fam: 0.7, aff: 0.8, met: 1 });
+    setIdentity(doc, 'a', 'b', ['sibling']);
+    expect(witnessJealousy(ctx, 'a', 'b', ['x'])).toEqual([]);
+  });
+  it('cut ties and cold wars mean keeping apart', () => {
+    const { doc, ctx } = world({ a: [], b: [] });
+    expect(avoids(doc, 'a', 'b')).toBe(false);
+    fight(ctx, 'a', 'b');
+    expect(avoids(doc, 'a', 'b')).toBe(false);
+    relOf(doc, 'a', 'b').fight!.cold = true;
+    expect(avoids(doc, 'a', 'b')).toBe(true);
   });
 });

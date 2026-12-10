@@ -80,11 +80,62 @@ await page.locator('nav button', { hasText: '日常' }).click();
 await page.waitForTimeout(600);
 check('relationship decision shows', (await page.locator('.proposal.rel-prop').count()) === 1);
 await page.screenshot({ path: path.join(out, 'p6-decide.png') });
+// both on screen and awake so the scene can be staged
+const bringOut = () => G(() => {
+  const g = window.OCS;
+  g.setHour(10);
+  g.stage.actors.forEach((x, i) => {
+    if (x.place === 'home') x.crossDoor('out');
+    x.hidden = false;
+    if (x.body === 'sleep') x.body = 'idle';
+    x.plan([]);
+    x.x = 820 + i * 140; x.y = 1180;
+    g.sim.life(x.rec.id).act = undefined;
+  });
+});
+await bringOut();
+await page.waitForTimeout(300);
 await page.locator('.proposal.rel-prop button', { hasText: '讓牠告白' }).click();
 await page.waitForTimeout(300);
 const st = await G(([a, b]) => window.OCS.sim.doc.rels[a < b ? `${a}|${b}` : `${b}|${a}`].state, ids);
 check('accepting a mutual confession → dating', st === 'dating', st);
+const staged = await page.waitForSelector('.theater', { timeout: 4000 }).then(() => true, () => false);
+const together = await G(([a, b]) => { const A = window.OCS.stage.actors; const x = A.find((o) => o.rec.id === a), y = A.find((o) => o.rec.id === b); return x && y && x.place === y.place && !x.hidden && !y.hidden && x.body !== 'sleep' && y.body !== 'sleep'; }, ids);
+check('小劇場 plays when both are on screen', staged || !together, `staged=${staged} together=${together}`);
+if (staged) {
+  check('the sheet closes for the scene', (await page.locator('.sheet').count()) === 0);
+  await page.waitForTimeout(7000);
+  const cap = await page.locator('.theater .lb.bottom p').textContent().catch(() => '');
+  check('scene shows captions', !!cap, cap);
+  await page.screenshot({ path: path.join(out, 'p6-theater.png') });
+  await page.waitForSelector('.theater', { state: 'detached', timeout: 15000 }).catch(() => {});
+  check('scene ends by itself and returns the camera', (await page.locator('.theater').count()) === 0 && (await G(() => window.OCS.stage.cine === null)));
+}
+if (!(await page.locator('.daily').count())) await page.locator('nav button', { hasText: '日常' }).click();
+await page.waitForTimeout(500);
 check('journal tells it', /告白|交往/.test(await page.locator('.journal').textContent()));
+
+// a wedding: everyone comes; skipping ends it at once
+await G(([a, b]) => {
+  const g = window.OCS;
+  g.sim.doc.proposals.push({ id: 'r_test_wed', kind: 'rel', char: a, other: b, act: 'wed', trait: '', reason: '要幫他們辦一場婚禮嗎？', at: g.clock.now(), status: 'open' });
+  g.sim.onChange?.();
+}, ids);
+await bringOut();
+await page.waitForTimeout(300);
+await page.locator('.proposal.rel-prop button', { hasText: '辦婚禮' }).click();
+const wed = await page.waitForSelector('.theater', { timeout: 4000 }).then(() => true, () => false);
+check('wedding → married', (await G(([a, b]) => window.OCS.sim.doc.rels[a < b ? `${a}|${b}` : `${b}|${a}`].state, ids)) === 'married');
+if (wed) {
+  await page.waitForTimeout(9000);
+  await page.screenshot({ path: path.join(out, 'p6-wedding.png') });
+  await page.locator('.th-skip').click();
+  await page.waitForTimeout(200);
+  check('skip ends the scene', (await page.locator('.theater').count()) === 0);
+  check('characters are released after the scene', await G(() => window.OCS.sim.agents().every((g) => g.approachable || g.life?.act || window.OCS.stage.actors.find((a) => a.rec.id === g.id)?.body === 'sleep')));
+}
+if (!(await page.locator('.daily').count())) await page.locator('nav button', { hasText: '日常' }).click();
+await page.waitForTimeout(400);
 
 // romance switch in settings
 await page.locator('.daily .btn.wide', { hasText: '設定' }).click();

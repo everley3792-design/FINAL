@@ -21,6 +21,8 @@ import { Texture } from 'pixi.js';
 import { budgetFor } from './core/quality';
 import { Stage, type CamMode } from './render/stage';
 import { bashful, Sim } from './sim/sim';
+import { nameFor } from './sim/social';
+import { Theater } from './theater';
 import { newLifeDoc } from './sim/life';
 import { native, parseEvents, summarize } from './bridge/native';
 import { bakeAtlas, type PetAtlas } from './bridge/atlas';
@@ -40,6 +42,16 @@ export class Game {
   clock = new GameClock(this.doc.clock);
   stage = new Stage(this.clock);
   sim = new Sim(this.clock, () => this.stage.actors, () => this.doc.characters);
+  /** 小劇場: big relationship moments staged live */
+  theater = new Theater({
+    actors: () => this.stage.actors,
+    name: (id) => this.sim.name(id),
+    nameFor: (by, of) => nameFor(this.sim.social(), by, of),
+    hold: (ids, on) => this.sim.hold(ids, on),
+    camera: (t) => this.stage.setCine(t),
+    reduced: () => this.reducedMotion(),
+    rand: Math.random,
+  });
 
   clockView = signal<ClockView>(this.readClock());
   settings = signal<Settings>(this.doc.settings);
@@ -120,8 +132,10 @@ export class Game {
     for (const a of this.stage.actors) this.sim.bind(a);
     this.away.value = this.sim.awaySummary;
     this.sim.onChange = () => { this.lifeVer.value++; };
+    this.sim.onScene = (kind, a, b) => { if (this.phase.value === 'play' && !document.hidden) this.theater.request(kind, a, b); };
     this.stage.onTick = (dt) => {
       this.sim.frame(dt);
+      this.theater.update(dt);
       let home = 0;
       for (const a of this.stage.actors) if (a.hidden) home++;
       this.stage.homeCount = home;

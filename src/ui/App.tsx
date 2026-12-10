@@ -69,8 +69,10 @@ export function App() {
       if (editHome) { setEditHome(false); e.preventDefault(); }
       else if (panel) { setPanel(null); setTab('home'); e.preventDefault(); }
     };
+    const onScene = () => { setPanel(null); setTab('home'); game.statusOf.value = null; game.menu.value = null; };
     window.addEventListener('ocs:back', onBack);
-    return () => window.removeEventListener('ocs:back', onBack);
+    window.addEventListener('ocs:scene', onScene);
+    return () => { window.removeEventListener('ocs:back', onBack); window.removeEventListener('ocs:scene', onScene); };
   }, [panel, editHome]);
   const go = (t: Tab) => {
     game.haptic(6);
@@ -88,7 +90,8 @@ export function App() {
   if (editHome) return <HomeEditor onClose={() => setEditHome(false)} />;
 
   return (
-    <div class="hud">
+    <div class={`hud ${game.theater.view.value ? 'cine' : ''}`}>
+      <TheaterOverlay />
       {/* top-left: companion capsule */}
       <button class="chip pal-chip" onClick={() => (ctl ? (game.statusOf.value = ctl.id) : go('pals'))} aria-label="夥伴狀態">
         <span class="pal-dot" style={ctl ? swatch(ctl) : undefined} />
@@ -335,6 +338,23 @@ function BackupField() {
         <label class="btn ghost file-btn">匯入備份<input type="file" accept="application/json,.json" hidden onChange={(e) => imp((e.target as HTMLInputElement).files?.[0])} /></label>
       </div>
       {msg && <p class="hint" role="status">{msg}</p>}
+    </div>
+  );
+}
+
+/** 小劇場: letterbox, title and captions over the scene; tap 略過 to end it. */
+function TheaterOverlay() {
+  const v = game.theater.view.value;
+  if (!v) return null;
+  return (
+    <div class="theater" role="dialog" aria-label={`小劇場：${v.title}`}>
+      <div class="lb top">
+        <span class="th-title">小劇場・{v.title}<small>{v.who}</small></span>
+        <button class="th-skip" onClick={() => game.theater.skip()}>略過</button>
+      </div>
+      <div class="lb bottom" aria-live="polite">
+        {v.cap && <p key={v.cap}>{v.cap}{v.sfx && <span class="sfx">{v.sfx}</span>}</p>}
+      </div>
     </div>
   );
 }
