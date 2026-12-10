@@ -49,11 +49,11 @@ function stageFor(ev: EventDef) {
 }
 
 describe('content packs', () => {
-  it('reach their batch sizes', () => {
+  it('reach the content targets (互動 200／日常 100／特殊 100／心情 100)', () => {
     expect(DAILY.length).toBe(100);
-    expect(INTERACTIONS.length).toBeGreaterThanOrEqual(100);
-    expect(MOODS.length).toBeGreaterThanOrEqual(50);
-    expect(SPECIAL.length).toBeGreaterThanOrEqual(30);
+    expect(INTERACTIONS.length).toBeGreaterThanOrEqual(200);
+    expect(MOODS.length).toBeGreaterThanOrEqual(100);
+    expect(SPECIAL.length).toBeGreaterThanOrEqual(100);
   });
 
   it('all validate, with unique ids', () => {
