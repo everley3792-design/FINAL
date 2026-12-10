@@ -1,14 +1,14 @@
 {
   "name": "oc-shimeji",
   "private": true,
-  "version": "4.0.0-p6",
+  "version": "4.0.0-p7",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "perf": "node tools/perf-budget.mjs && node tools/perf-budget.mjs --cpu=4",
-    "e2e": "node tools/e2e-p2.mjs && node tools/e2e-p3.mjs && node tools/e2e-view.mjs && node tools/e2e-p4.mjs && node tools/e2e-p5.mjs && node tools/e2e-p6.mjs",
+    "e2e": "node tools/e2e-p2.mjs && node tools/e2e-p3.mjs && node tools/e2e-view.mjs && node tools/e2e-p4.mjs && node tools/e2e-p5.mjs && node tools/e2e-p6.mjs && node tools/e2e-p7.mjs",
     "art": "node tools/extract-legacy-art.mjs",
     "android": "npm run build && cd android && ./gradlew assembleDebug",
     "android:test": "cd android && ./gradlew testDebugUnitTest"

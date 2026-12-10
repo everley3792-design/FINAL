@@ -195,3 +195,27 @@ describe('mood cards change how a character feels', () => {
     expect(emotion(doc.chars.a)).toBe(strong.effect!.moodlet!.emo);
   });
 });
+
+describe('one-line mode and JSON import', async () => {
+  const { quickEvent, importCustom, exportCustom } = await import('../src/content/custom');
+  it('a sentence becomes a valid, triggerable event', () => {
+    const ev = quickEvent({ text: '在窗邊數雨滴', sfx: '滴', freq: 'often', who: 'a' }, []);
+    expect(ev.text).toBe('{a}在窗邊數雨滴');
+    expect(checkCustom([ev])).toEqual([]);
+    const { ctx } = stageFor(ev);
+    expect(eligible(ev, ctx, 'a')).toBe(true);
+    expect(quickEvent({ text: 'x', sfx: '', freq: 'rarely' }, ['u:1']).id).toBe('u:2');
+  });
+  it('import is all-or-nothing and round-trips through export', () => {
+    const one = quickEvent({ text: '{a}哼歌', sfx: '♪', freq: 'sometimes' }, []);
+    const base = [one];
+    const bad = importCustom(JSON.stringify([{ ...one, id: 'u:9' }, { ...one, id: 'u:1' }]), base);
+    expect(bad.ok).toBe(false);
+    expect(base).toHaveLength(1);
+    expect(importCustom('{oops', base).ok).toBe(false);
+    const good = importCustom(JSON.stringify([{ ...one, id: 'u:9', followups: [{ id: 'u:1', hours: 2, chance: 1 }] }]), base);
+    expect(good.ok && good.list.map((e) => e.id)).toEqual(['u:1', 'u:9']);
+    const again = importCustom(exportCustom(good.ok ? good.list : []), []);
+    expect(again.ok && again.list.length).toBe(2);
+  });
+});
