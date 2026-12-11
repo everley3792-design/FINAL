@@ -168,6 +168,8 @@ export interface LifeDoc {
   ev?: { last: Record<string, number>; queue: { id: string; char: string; other?: string; at: number }[] };
   /** player-made events (validated on the way in) */
   custom?: import('../content/schema').EventDef[];
+  /** P8: household bag, collection log (圖鑑) and garden plots */
+  stuff?: import('./items').Stuff;
 }
 
 export const newLifeDoc = (now: number): LifeDoc => ({ lastTick: now, chars: {}, rels: {}, journal: [], proposals: [] });

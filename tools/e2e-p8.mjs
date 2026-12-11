@@ -68,6 +68,35 @@ check('a café interaction walks there and happens (挑一塊蛋糕)', asked && 
 await page.screenshot({ path: path.join(out, 'p8-cake.png') });
 await G((id) => { const g = window.OCS; g.stage.actors.find((x) => x.rec.id === id).speedMul = 1; g.setHour(11); }, id);
 
+// ---- fishing at the pier: a catch lands in the bag and the 圖鑑
+const actor = (id) => G((id) => { const g = window.OCS, a = g.stage.actors.find((x) => x.rec.id === id), l = g.sim.life(id); return { p: a.place, act: l.act?.id ?? null, body: a.body }; }, id);
+const waitDone = async (id, act, max = 240) => { let started = false; for (let i = 0; i < max; i++) { await page.waitForTimeout(250); const s = await actor(id); if (s.act === act) started = true; else if (started) return true; } return false; };
+let fish = [];
+for (let tries = 0; tries < 3 && !fish.length; tries++) {
+  await G((id) => { const g = window.OCS; g.stage.actors.find((x) => x.rec.id === id).speedMul = 5; g.sim.doAction(id, 'bc_fish'); }, id);
+  await waitDone(id, 'bc_fish');
+  fish = await G(() => Object.keys(window.OCS.sim.doc.stuff?.dex ?? {}).filter((k) => ['sardine', 'mackerel', 'bream', 'flounder', 'pufferfish', 'sunfish', 'old_boot', 'squid', 'eel', 'tuna'].includes(k)));
+}
+check('fishing at the pier brings home a catch (bag + 圖鑑)', fish.length > 0, fish.join(','));
+check('the catch is written in the journal', await G(() => window.OCS.sim.doc.journal.some((j) => /釣到了/.test(j.text))));
+
+// ---- garden: ask someone to tend it → a plot is planted; ripe plots are harvested
+await G((id) => { const g = window.OCS; g.sim.doAction(id, 'garden'); }, id);
+await waitDone(id, 'garden', 320);
+const planted = await G(() => window.OCS.sim.doc.stuff.garden.filter((p) => p.crop).length);
+check('tending the garden plants a plot', planted >= 1, `planted=${planted}`);
+await G(() => { const s = window.OCS.sim.doc.stuff, now = window.OCS.clock.now(); for (const p of s.garden) if (p.crop) { p.planted = now - 200 * 3600e3; p.watered = now; } });
+await G((id) => window.OCS.sim.doAction(id, 'garden'), id);
+await waitDone(id, 'garden', 320);
+check('a ripe plot is harvested into the bag', await G(() => window.OCS.sim.doc.journal.some((j) => /收成了/.test(j.text))));
+
+// ---- kitchen: with two sardines in the bag, cooking makes 鹽烤魚
+await G(() => { const s = window.OCS.sim.doc.stuff; for (const k of Object.keys(s.bag)) delete s.bag[k]; s.bag.sardine = 2; });
+await G((id) => window.OCS.sim.doAction(id, 'cook'), id);
+await waitDone(id, 'cook', 320);
+check('cooking turns ingredients into a dish', await G(() => window.OCS.sim.doc.stuff.bag.grilled_fish === 1 && !window.OCS.sim.doc.stuff.bag.sardine));
+await G((id) => { const g = window.OCS; g.stage.actors.find((x) => x.rec.id === id).speedMul = 1; }, id);
+
 // ---- world sheet
 await page.click('button.nav-btn:has-text("世界")');
 await page.waitForSelector('.world-row');
@@ -83,7 +112,7 @@ await page.screenshot({ path: path.join(out, 'p8-beach.png') });
 // ---- 帶…過去: pick a character and send them to the forest
 await page.click('button.nav-btn:has-text("世界")');
 await page.waitForSelector('.world-row');
-await page.click('.world-row[data-place="forest"] button.btn:not(.ghost)');
+await page.click('.world-row[data-place="forest"] button.btn.mini:not(.ghost)');
 await G(() => { for (const a of window.OCS.stage.actors) a.speedMul = 5; });
 let f = '';
 for (let i = 0; i < 120 && f !== 'forest'; i++) {
@@ -91,6 +120,22 @@ for (let i = 0; i < 120 && f !== 'forest'; i++) {
   f = await G((id) => window.OCS.stage.actors.find((x) => x.rec.id === id).place, id);
 }
 check('帶…過去 walks the chosen character to the forest', f === 'forest', f);
+
+// ---- 圖鑑 and 菜園・廚房 tabs
+await page.click('button.nav-btn:has-text("世界")');
+await page.click('.daily-seg button:has-text("圖鑑")');
+await page.waitForSelector('.dex-grid');
+const got = await page.$$eval('.dex-cell.got', (e) => e.length);
+check('the 圖鑑 shows what has been found', got >= 2, `found=${got}`);
+await page.click('.dex-cell.got');
+check('tapping an entry tells its story', /第一次發現/.test(await page.textContent('.dex-card')));
+await page.screenshot({ path: path.join(out, 'p8-dex.png') });
+await page.click('.daily-seg button:has-text("菜園")');
+await page.waitForSelector('.plots');
+check('the garden and recipes are shown', (await page.$$eval('.plot', (e) => e.length)) === 4 && (await page.$$eval('.recipes li', (e) => e.length)) >= 8);
+await page.screenshot({ path: path.join(out, 'p8-kitchen.png') });
+await page.keyboard.press('Escape');
+await page.waitForTimeout(300);
 
 // ---- every place has its art and gates; closed hours are honoured
 for (const p of ['plaza', 'street', 'forest', 'library']) {

@@ -419,3 +419,27 @@ input[type="range"] { width: 100%; height: 32px; accent-color: var(--accent); }
 .world-tx p { margin: 2px 0; font-size: 13px; }
 .world-tx small { color: #776; font-size: 12px; }
 .world-act { display: flex; flex-direction: column; gap: 6px; }
+.world .bar, .dex .bar { height: 6px; border-radius: 3px; background: rgba(0,0,0,.08); overflow: hidden; margin-top: 4px; }
+.world .bar i { display: block; height: 100%; background: var(--accent, #f39a6b); }
+.dex h4, .kitchen h4 { margin: 12px 0 6px; font-size: 14px; }
+.dex h4 small, .kitchen .btn { margin-bottom: 6px; }
+.kitchen h4 small { font-weight: 500; color: #887; margin-left: 6px; }
+.dex-total { font-size: 13px; }
+.dex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
+.dex-cell { position: relative; aspect-ratio: 1; border-radius: 12px; background: rgba(0,0,0,.06); font-size: 22px; color: #aaa; display: grid; place-items: center; }
+.dex-cell.got { background: rgba(255,255,255,.85); color: inherit; }
+.dex-cell.on { outline: 2px solid var(--accent, #f39a6b); }
+.dex-cell .n { position: absolute; right: 3px; bottom: 1px; font-size: 10px; font-weight: 800; color: #665; }
+.dex-card { position: sticky; bottom: 0; margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: #fffaf2; box-shadow: 0 4px 16px rgba(0,0,0,.1); }
+.dex-card p { margin: 4px 0; font-size: 13px; }
+.dex-card .rare { color: #d9a43a; }
+.plots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 8px; }
+.plot { padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,.6); display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; }
+.plot .ic { grid-row: span 2; font-size: 24px; }
+.plot small { color: #776; font-size: 12px; }
+.plot .bar { grid-column: 1 / -1; }
+.plot.st4 { box-shadow: inset 0 0 0 2px #8fc46a; }
+.recipes { list-style: none; padding: 0; margin: 0 0 8px; display: flex; flex-direction: column; gap: 4px; }
+.recipes li { display: grid; grid-template-columns: 28px auto 1fr; gap: 6px; align-items: center; padding: 6px 8px; border-radius: 10px; opacity: .6; font-size: 13px; }
+.recipes li.ok { opacity: 1; background: rgba(143,196,106,.15); }
+.recipes small { color: #776; font-size: 11px; }

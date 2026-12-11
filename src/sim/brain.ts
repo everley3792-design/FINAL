@@ -18,6 +18,7 @@ import { TRAIT } from './personality';
 import { SPOT } from '../world/spots';
 import { isOpen, pathTo } from '../world/locations';
 import { avoids, stateOf } from './social';
+import { canMake, CROPS, growth, RECIPES } from './items';
 
 export interface Agent {
   id: string;
@@ -80,6 +81,21 @@ function personal(self: Agent, a: ActionDef): number {
   return m;
 }
 
+/** Things waiting at home make their chores more tempting (P8). */
+function chores(doc: LifeDoc, a: ActionDef, w: WorldView): number {
+  if (!doc.stuff) return 1;
+  const now = doc.lastTick;
+  if (a.id === 'garden') {
+    const g = doc.stuff.garden;
+    if (g.some((p) => p.crop && growth(p, now) >= 1)) return 1.8;
+    if (g.some((p) => !p.crop) && CROPS.some((c) => c.seasons.includes(w.season))) return 1.3;
+    return 1;
+  }
+  if (a.id === 'cook') return RECIPES.some((r) => r.id !== 'cookies' && canMake(doc, r)) ? 1.5 : 1;
+  if (a.id === 'eat_home') return RECIPES.some((r) => (doc.stuff!.bag[r.id] ?? 0) > 0) ? 1.3 : 1;
+  return 1;
+}
+
 function context(self: Agent, a: ActionDef, w: WorldView): number {
   const c = self.life, tr = c.pers.traits;
   const bed = inBedTime(w.hour, tr);
@@ -118,7 +134,7 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
     let base = needValue(c, a);
     if (a.id === 'sleep_home' && inBedTime(w.hour, c.pers.traits)) base = 2.5 + urgency(c.needs.energy) * 4;
     if (base <= 0) continue;
-    let s = base * personal(self, a) * context(self, a, w);
+    let s = base * personal(self, a) * context(self, a, w) * chores(doc, a, w);
     if (recent.slice(0, 3).includes(a.id)) s *= 0.35;
     if (s <= 0.001) continue;
 

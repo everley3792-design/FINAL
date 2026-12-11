@@ -25,6 +25,7 @@ import type { SceneKind } from '../content/theater';
 import { EventBook } from '../content/index';
 import type { EventDef } from '../content/schema';
 import { tryEvent, type EventCtx } from './events';
+import { cook, CROP, eatDish, gain, ITEM, rainOn, roll, tend } from './items';
 
 const TICK = 0.1; // seconds of real time per sim step
 const HOUR = 3_600_000;
@@ -216,6 +217,8 @@ export class Sim {
     this.runPlans(now);
     this.keepApart(now);
     this.liveEvents(now);
+    const wx = this.clock.weather();
+    if (wx === 'rain' || wx === 'storm') rainOn(this.doc, now); // rain waters the garden
     for (const a of this.actors()) {
       const c = this.doc.chars[a.rec.id];
       if (!c) continue;
@@ -509,6 +512,12 @@ export class Sim {
     if (this.world().night) c.counters.night = (c.counters.night ?? 0) + 1;
     if (this.clock.weather() === 'rain' && !indoor(def)) c.counters.rainedOn = (c.counters.rainedOn ?? 0) + 1;
     if (frac < 0.6) return;
+    const found = !partnerId ? this.things(a.rec.id, a.rec.name, c, def, now, this.world(), Math.random) : null;
+    if (found) {
+      if (found.icon) a.emote(found.icon);
+      this.journal({ t: now, who: [a.rec.id], text: found.text, sfx: def.sfx?.[0], star: found.star, dur: Math.round((now - run.started) / 60_000) });
+      return;
+    }
 
     const pc = partnerId ? this.doc.chars[partnerId] : undefined;
     const A = a.rec.name, B = partnerId ? this.name(partnerId) : '';
@@ -751,6 +760,12 @@ export class Sim {
           if (kind !== 'care' && kind !== 'makeup') witnessJealousy(ctx, g.id, ch.partner, ids.filter((x) => x !== g.id && x !== ch.partner && !busy.has(x) && this.rand() < 0.25));
           if ((kind === 'chat' || kind === 'play' || kind === 'share') && chatBeat(ctx, g.id, ch.partner)) continue;
         }
+        const found = !ch.partner ? this.things(g.id, g.name, c, ch.act, at, w, () => this.rand()) : null;
+        if (found) {
+          if (found.star || this.rand() < 0.35) this.journal({ t: at, who: [g.id], text: found.text, star: found.star, note });
+          if (!quiet && lines.length < 6 && found.star) lines.push(found.text);
+          continue;
+        }
         if (!quiet && lines.length < 6 && this.rand() < 0.25) {
           const tpl = ch.act.narr[Math.floor(this.rand() * ch.act.narr.length)];
           const text = narrate(tpl, g.name, b);
@@ -763,6 +778,41 @@ export class Sim {
     for (const g of ags) if (g.life) for (const n of NEEDS) g.life.needs[n] = Math.max(0.3, g.life.needs[n]);
     if (!quiet && hours >= 1) this.awaySummary = lines.length ? `你離開了 ${Math.round(hours)} 小時，大家過得很好：${lines[0]}` : `你離開了 ${Math.round(hours)} 小時，大家都過得很平靜。`;
     if (this.clock.dayIndex() > (Object.values(this.doc.chars)[0]?.lastDay ?? 0)) this.daily();
+  }
+
+  /**
+   * What an action leaves behind (P8): a catch or a find, a harvest, a dish.
+   * Returns the journal line when there is one worth telling.
+   */
+  things(id: string, name: string, c: CharLife, def: ActionDef, now: number, w: WorldView, rand: () => number): { text: string; icon?: string; star?: boolean } | null {
+    if (def.id === 'garden') {
+      const r = tend(this.doc, id, now, w, rand);
+      const crop = r.crop ? ITEM.get(r.crop)! : undefined;
+      if (r.kind === 'harvest') return { text: `${name}在菜園收成了${r.n}個${crop!.name}${r.golden ? '，裡面竟然有一顆金番茄！' : '。'}`, icon: crop!.icon, star: r.golden };
+      if (r.kind === 'plant') return rand() < 0.5 ? { text: `${name}在菜園種下了${CROP.get(r.crop!)!.seed}，蓋上土拍了拍。`, icon: '🌱' } : null;
+      return null;
+    }
+    if (def.id === 'cook') {
+      const r = cook(this.doc, id, now);
+      const it = ITEM.get(r.id)!;
+      return r.id === 'cookies' ? null : { text: `${name}在廚房做了${it.name}${it.icon}，整間屋子都是香味。`, icon: it.icon, star: it.rare >= 3 };
+    }
+    if (def.id === 'eat_home') {
+      const r = eatDish(this.doc);
+      if (!r) return null;
+      c.needs.hunger = clamp(c.needs.hunger + r.hunger * 0.5);
+      addMoodlet(c, { id: 'dish', text: r.mood, emo: 'happy', v: 0.08 + ITEM.get(r.id)!.rare * 0.04, hours: 4 }, now);
+      return { text: `${name}把${ITEM.get(r.id)!.name}吃得一乾二淨。`, icon: ITEM.get(r.id)!.icon };
+    }
+    const got = roll(def.id, w, rand);
+    if (!got) return null;
+    const it = ITEM.get(got)!;
+    const first = gain(this.doc, got, id, now);
+    c.counters.finds = (c.counters.finds ?? 0) + 1;
+    const verb = it.kind === 'fish' || got === 'old_boot' ? '釣到了' : it.kind === 'toy' ? '轉到了' : it.kind === 'find' ? '發現了' : '撿到了';
+    if (it.rare >= 3) remember(c, { t: now, kind: 'find', text: `${verb}${it.name}`, with: [], emo: 'excited', importance: 0.25 + it.rare * 0.08 });
+    if (!first && it.rare < 3 && rand() < 0.6) return null;
+    return { text: `${name}${verb}${it.name}${it.icon}${first ? '（第一次！記進圖鑑了）' : '。'}`, icon: it.icon, star: it.rare >= 3 || (first && it.rare >= 2) };
   }
 
   journal(e: JournalEntry) {
