@@ -3,17 +3,20 @@ import { useState } from 'preact/hooks';
 import { game } from '../game';
 import { hops, isOpen, LOCS, type Place } from '../world/locations';
 import { swatch } from './Pals';
+import { ShopPanel } from './Shop';
+import { CRAFTS, GOOD } from '../econ/goods';
 import { canMake, growth, ITEM, ITEMS, KIND_ZH, progress, RECIPES, STAGE_ZH, stageOf, stuff, type ItemKind } from '../sim/items';
 
 export function WorldPanel({ onGo }: { onGo: () => void }) {
-  const [view, setView] = useState<'places' | 'dex' | 'home'>('places');
+  const [view, setView] = useState<'places' | 'shop' | 'dex' | 'home'>('places');
   const seg = (
     <div class="seg daily-seg" role="tablist">
-      {([['places', '地點'], ['dex', '圖鑑'], ['home', '菜園・廚房']] as const).map(([k, l]) => (
+      {([['places', '地點'], ['shop', '商店'], ['dex', '圖鑑'], ['home', '菜園']] as const).map(([k, l]) => (
         <button key={k} role="tab" aria-selected={view === k} class={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>
       ))}
     </div>
   );
+  if (view === 'shop') return <div class="world">{seg}<ShopPanel /></div>;
   if (view === 'dex') return <div class="world">{seg}<Dex /></div>;
   if (view === 'home') return <div class="world">{seg}<Kitchen /></div>;
   return <Places seg={seg} onGo={onGo} />;
@@ -131,6 +134,8 @@ function Kitchen() {
               <b>{c ? c.name : '空地'}</b>
               <small>{st < 0 ? '還沒種' : STAGE_ZH[st]}</small>
               {st >= 0 && <div class="bar"><i style={{ width: `${growth(p, now) * 100}%` }} /></div>}
+              {st >= 0 && st < 4 && (p.fert ? <small class="fert">🌾 已施肥</small>
+                : (s.bag.fertilizer ?? 0) > 0 && <button class="btn mini ghost" onClick={() => game.fertilize(i)}>施肥</button>)}
             </div>
           );
         })}
@@ -149,6 +154,19 @@ function Kitchen() {
         })}
       </ul>
       <button class="btn primary wide" onClick={() => ask('cook')}>請{game.actor(who ?? '')?.rec.name ?? '夥伴'}去做飯</button>
+      <h4>手作 <small>材料夠的時候，夥伴會自己在桌上做</small></h4>
+      <ul class="recipes">
+        {CRAFTS.map((c) => {
+          const g = GOOD.get(c.id)!, ok = canMake(doc, c);
+          return (
+            <li key={c.id} class={ok ? 'ok' : ''}>
+              <span class="ic">{g.icon}</span><b>{g.name}</b>
+              <small>{Object.entries(c.needs).map(([id, n]) => `${ITEM.get(id)!.name}×${n}（有${s.bag[id] ?? 0}）`).join('、')}・做過 {s.bag[c.id] ?? 0} 個在包包</small>
+            </li>
+          );
+        })}
+      </ul>
+      <button class="btn primary wide" onClick={() => ask('craft')} disabled={!CRAFTS.some((c) => canMake(doc, c))}>請{game.actor(who ?? '')?.rec.name ?? '夥伴'}做手作</button>
       <p class="hint">{dishes.length ? `家裡有：${dishes.map((r) => `${ITEM.get(r.id)!.name}×${s.bag[r.id]}`).join('、')}。肚子餓的人回家吃飯時會先吃掉。` : '還沒有做好的料理。'}</p>
     </div>
   );

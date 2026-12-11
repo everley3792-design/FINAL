@@ -10,13 +10,18 @@ import { SPOT, type SpotId } from '../world/spots';
 import type { Place } from '../world/space';
 import { isOutdoor } from '../world/locations';
 import { TOWN_ACTS } from './townacts';
-import type { Need } from './life';
+import type { CharLife, Need } from './life';
+import { jobActions } from '../econ/jobs';
 
 export interface WorldView {
   hour: number;
   weather: string;
   season: string;
   night: boolean;
+  /** weekday 0 = Sunday (absent in old callers) */
+  dow?: number;
+  /** game day index */
+  day?: number;
 }
 
 export type Social = 'chat' | 'play' | 'care' | 'share' | 'makeup';
@@ -45,6 +50,8 @@ export interface ActionDef {
   importance?: number;
   /** only offered while standing in this place (town 'wander' / 'partner' actions) */
   only?: Place;
+  /** who may do it at all (jobs: only the one who holds it, once a day) */
+  req?: (c: CharLife, w: WorldView) => boolean;
 }
 
 const dry = (w: WorldView) => w.weather !== 'rain' && w.weather !== 'storm' && w.weather !== 'snow';
@@ -74,6 +81,8 @@ export const ACTIONS: ActionDef[] = [
     emotes: ['🧹', '✨'], narr: ['{a}把家裡整理得一塵不染。', '{a}一邊碎碎念一邊打掃。'], sfx: ['刷刷', '叩叩'] },
   { id: 'cook', label: '做點心', at: 'kitchen', body: 'busy', secs: [14, 22], gain: { fun: 0.2, hunger: 0.2, comfort: 0.1 }, tags: ['home', 'work', 'eat'], when: (w) => w.hour >= 7 && w.hour < 21,
     emotes: ['🍪', '🫖', '✨'], narr: ['{a}在廚房烤了一盤小餅乾，整間屋子都是香味。', '{a}煮了一壺茶，靠在流理台邊等水滾。'], sfx: ['嗶嗶', '咕嘟咕嘟'] },
+  { id: 'craft', label: '做手作', at: 'table', body: 'busy', secs: [18, 28], gain: { fun: 0.3, curiosity: 0.15, comfort: 0.05 }, tags: ['craft', 'home', 'solo', 'create'],
+    emotes: ['🧵', '✂️', '✨'], narr: ['{a}在桌上攤開材料，專心地做著什麼。'], sfx: ['喀嚓', '沙沙'] },
   { id: 'home_rest', label: '在家耍廢', at: 'table', body: 'sit', secs: [14, 24], gain: { comfort: 0.3, solitude: 0.2, energy: 0.08 }, tags: ['rest', 'home', 'solo'],
     emotes: ['☕', '💭'], narr: ['{a}窩在桌邊喝茶，聽著外面的聲音。', '{a}在家裡什麼也不做，很幸福。'] },
   // ---- nature / play
@@ -118,7 +127,7 @@ export const ACTIONS: ActionDef[] = [
     emotes: ['🙏', '🤝', '💦'], narr: ['{a}鼓起勇氣去跟{b}道歉，兩個人和好了。'], importance: 0.7 },
 ];
 
-ACTIONS.push(...TOWN_ACTS);
+ACTIONS.push(...TOWN_ACTS, ...jobActions());
 
 export const ACTION = new Map(ACTIONS.map((a) => [a.id, a]));
 

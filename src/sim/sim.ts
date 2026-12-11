@@ -3,7 +3,7 @@
  * rendering), owns the LifeDoc, and turns Utility-AI choices into generic
  * actor commands. Rendering never decides anything; the sim never draws.
  */
-import type { GameClock } from '../core/clock';
+import { dayOf, type GameClock } from '../core/clock';
 import type { CharacterRecord } from './character';
 import { Actor, clearPath, randomSpot, walkable } from '../world/actor';
 import { SPOT } from '../world/spots';
@@ -26,7 +26,13 @@ import { EventBook } from '../content/index';
 import type { EventDef } from '../content/schema';
 import { tryEvent, type EventCtx } from './events';
 import { age, defOf, furn, isDirty, keyOfSpot, tidyUp, wear } from '../world/furniture';
-import { cook, CROP, eatDish, gain, ITEM, rainOn, roll, tend } from './items';
+import { canMake, cook, CROP, eatDish, gain, has, ITEM, rainOn, roll, stuff, take, tend } from './items';
+import { CRAFTS, GOOD } from '../econ/goods';
+import { pickWish, WISH_DAYS } from '../econ/gifts';
+import { festivalOn } from '../econ/festivals';
+import { see, track } from '../econ/tally';
+import { gainMul, learn, lv, SKILL, xpOf } from '../econ/skills';
+import { JOB } from '../econ/jobs';
 
 const TICK = 0.1; // seconds of real time per sim step
 const HOUR = 3_600_000;
@@ -67,6 +73,10 @@ export class Sim {
   private evAt = new Map<string, number>();
   /** randomness source (tests inject a seeded one) */
   rand: () => number = Math.random;
+  /** a shift was worked: the game pays the wage (receipt-deduped, once a day) */
+  onWork?: (id: string, job: string, day: number, at: number) => void;
+  /** where each actor was last second (visit tracking) */
+  private lastPlace = new Map<string, Place>();
 
   constructor(private clock: GameClock, private actors: () => Actor[], private records: () => CharacterRecord[]) {}
 
@@ -182,7 +192,7 @@ export class Sim {
 
   world(): WorldView {
     const hour = this.clock.hour();
-    return { hour, weather: this.clock.weather(), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5 };
+    return { hour, weather: this.clock.weather(), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: this.clock.date().getDay(), day: this.clock.dayIndex() };
   }
 
   // ---------------------------------------------------------------- tick
@@ -228,6 +238,8 @@ export class Sim {
     for (const a of this.actors()) {
       const c = this.doc.chars[a.rec.id];
       if (!c) continue;
+      const was = this.lastPlace.get(a.rec.id);
+      if (was !== a.place) { this.lastPlace.set(a.rec.id, a.place); if (was) this.visited(a.place, now); }
       pruneMoodlets(c, now);
       const e = emotion(c);
       a.baseFace = (e === 'sick' || e === 'sad' || e === 'lonely' || e === 'tired' ? 'sad' : e === 'grumpy' ? 'grumpy' : 'normal') as Face;
@@ -514,7 +526,7 @@ export class Sim {
     const argue = run.outcome === 'argue';
     // furniture: a dirty piece gives less; using it wears it (P8)
     const fk = keyOfSpot(def.at);
-    const fmul = fk && isDirty(furn(this.doc, fk)) ? defOf(fk).dirtyMul ?? 1 : 1;
+    const fmul = (fk && isDirty(furn(this.doc, fk)) ? defOf(fk).dirtyMul ?? 1 : 1) * gainMul(c, def.id, def.tags, !!def.social);
     for (const [n, g] of Object.entries(def.gain) as [Need, number][]) c.needs[n] = clamp(c.needs[n] + g * frac * (g > 0 ? fmul : 1) * (argue && n === 'social' ? -0.5 : 1));
     const worn = fk && a.place === 'home' && frac >= 0.6 ? wear(this.doc, fk, c.pers.traits, Math.random) : null;
     if (worn && fk) {
@@ -528,6 +540,7 @@ export class Sim {
     if (this.world().night) c.counters.night = (c.counters.night ?? 0) + 1;
     if (this.clock.weather() === 'rain' && !indoor(def)) c.counters.rainedOn = (c.counters.rainedOn ?? 0) + 1;
     if (frac < 0.6) return;
+    this.did(a.rec.id, a.rec.name, c, def, partnerId, now, this.world());
     const found = !partnerId ? this.things(a.rec.id, a.rec.name, c, def, now, this.world(), Math.random) : null;
     if (found) {
       if (found.icon) a.emote(found.icon);
@@ -689,6 +702,19 @@ export class Sim {
       }
       const g = growthCheck(r.id, r.name, c, this.doc.proposals, now);
       if (g) this.doc.proposals.push(g);
+      // wishes (P9): a wish lasts a few days; then, now and then, a new one
+      if (c.wish && today - c.wish.since > WISH_DAYS) {
+        this.journal({ t: now, who: [r.id], text: `${r.name}好像不再惦記${GOOD.get(c.wish.item)?.name ?? ITEM.get(c.wish.item)?.name ?? '那個東西'}了。` });
+        c.wish = undefined;
+      }
+      if (!c.wish && this.rand() < 0.45) {
+        const item = pickWish(r, c, this.rand, festivalOn(this.clock.date())?.id);
+        if (item) {
+          c.wish = { item, since: today, n: (c.counters.wishes ?? 0) + 1 };
+          const nm = GOOD.get(item)?.name ?? ITEM.get(item)?.name;
+          this.journal({ t: now, who: [r.id], text: `${r.name}一直在說好想要${nm}……`, cmt: '願望：送給牠就能實現' });
+        }
+      }
     }
     dailySocial(this.social(), this.records().map((r) => r.id).filter((id) => this.doc.chars[id]));
   }
@@ -718,7 +744,7 @@ export class Sim {
       const ctx = this.social(note, at);
       this.doc.lastTick = at; // brain recency checks read the doc's clock
       if (nights.includes(s)) dailySocial(ctx, ids);
-      const w: WorldView = { hour, weather: 'clear', season: this.clock.season(), night: hour < 5.5 || hour >= 19.5 };
+      const w: WorldView = { hour, weather: 'clear', season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: new Date(at).getDay(), day: dayOf(at) };
       const busy = new Set<string>();
       // where each one was this step: mostly home or the island, sometimes out in town (if it's open)
       const spot = (): Place => {
@@ -728,6 +754,7 @@ export class Sim {
         return 'out';
       };
       const where = new Map(ids.map((x) => [x, spot()]));
+      for (const p of where.values()) if (p !== 'home' && p !== 'out' && this.rand() < 0.35) this.visited(p, at);
       const evCtx = this.eventCtx({ at, hour, note, placeOf: (x) => where.get(x) ?? 'out', free: (x) => !busy.has(x) && !!this.doc.chars[x] && !inBedTime(hour, this.doc.chars[x].pers.traits) });
       // plans that came due while away: whoever was awake showed up
       for (const plan of duePlans(this.doc, at)) {
@@ -758,6 +785,7 @@ export class Sim {
         if (ch.partner && pc && (busy.has(ch.partner) || inBedTime(hour, pc.pers.traits))) continue;
         for (const [n, v] of Object.entries(ch.act.gain) as [Need, number][]) c.needs[n] = clamp(c.needs[n] + v * 0.8);
         for (const t of ch.act.tags) c.counters[t] = (c.counters[t] ?? 0) + 1;
+        this.did(g.id, g.name, c, ch.act, ch.partner, at, w, note);
         const b = ch.partner ? ags.find((x) => x.id === ch.partner)?.name ?? '' : '';
         if (ch.partner && pc) {
           busy.add(g.id); busy.add(ch.partner);
@@ -801,6 +829,35 @@ export class Sim {
    * What an action leaves behind (P8): a catch or a find, a harvest, a dish.
    * Returns the journal line when there is one worth telling.
    */
+  /** A finished action counts: tally for quests, skill experience, and a shift's wage (P9). */
+  private did(id: string, name: string, c: CharLife, def: ActionDef, partnerId: string | undefined, at: number, w: WorldView, note?: string) {
+    const day = w.day ?? dayOf(at);
+    track(this.doc, day, 'act:' + def.id);
+    for (const t of def.tags) track(this.doc, day, 'tag:' + t);
+    if (partnerId) track(this.doc, day, 'social');
+    if (w.night) track(this.doc, day, 'night');
+    for (const [s, l] of learn(c, xpOf(def.id, def.tags, !!partnerId))) {
+      const sk = SKILL.get(s)!;
+      this.journal({ t: at, who: [id], text: `${name}的${sk.name}升到 Lv${l} 了${sk.icon}${l === 5 ? '，已經是個中好手。' : l === 10 ? '——是大師級了！' : '。'}`, star: l === 5 || l === 10, note });
+    }
+    if (def.id.startsWith('job_')) {
+      const job = JOB.get(def.id.slice(4));
+      if (!job || c.workedDay === day) return;
+      c.workedDay = day;
+      track(this.doc, day, 'work');
+      this.onWork?.(id, job.id, day, at);
+    }
+  }
+
+  /** Someone arrived in a town place (quests count visits; the map remembers places seen). */
+  private visited(p: Place, at: number) {
+    if (p === 'home' || p === 'out') return;
+    const day = dayOf(at);
+    track(this.doc, day, 'visit');
+    track(this.doc, day, 'visit:' + p);
+    see(this.doc, 'place:' + p, at);
+  }
+
   things(id: string, name: string, c: CharLife, def: ActionDef, now: number, w: WorldView, rand: () => number): { text: string; icon?: string; star?: boolean } | null {
     if (def.id === 'tidy') {
       const r = tidyUp(this.doc, c.pers.traits, rand);
@@ -809,9 +866,11 @@ export class Sim {
       const nm = defOf(r.k).name;
       return { text: r.act === 'fix' ? `${name}拿出工具箱，把${nm}修好了。` : r.act === 'water' ? `${name}幫${nm}澆了水，葉子慢慢抬起頭來。` : `${name}把${nm}打掃得亮晶晶的。`, icon: r.act === 'fix' ? '🔧' : r.act === 'water' ? '💧' : '✨' };
     }
+    const day = w.day ?? dayOf(now);
     if (def.id === 'garden') {
-      const r = tend(this.doc, id, now, w, rand);
+      const r = tend(this.doc, id, now, w, rand, lv(c, 'garden') * 0.05);
       const crop = r.crop ? ITEM.get(r.crop)! : undefined;
+      if (r.kind === 'harvest') track(this.doc, day, 'harvest', r.n! + (r.golden ? 1 : 0));
       if (r.kind === 'harvest') return { text: `${name}在菜園收成了${r.n}個${crop!.name}${r.golden ? '，裡面竟然有一顆金番茄！' : '。'}`, icon: crop!.icon, star: r.golden };
       if (r.kind === 'plant') return rand() < 0.5 ? { text: `${name}在菜園種下了${CROP.get(r.crop!)!.seed}，蓋上土拍了拍。`, icon: '🌱' } : null;
       return null;
@@ -819,7 +878,23 @@ export class Sim {
     if (def.id === 'cook') {
       const r = cook(this.doc, id, now);
       const it = ITEM.get(r.id)!;
+      track(this.doc, day, 'cook');
+      track(this.doc, day, 'dish:' + r.id);
+      // a good cook sometimes makes enough for two
+      if (rand() < lv(c, 'cook') * 0.04) gain(this.doc, r.id, id, now);
       return r.id === 'cookies' ? null : { text: `${name}在廚房做了${it.name}${it.icon}，整間屋子都是香味。`, icon: it.icon, star: it.rare >= 3 };
+    }
+    if (def.id === 'craft') {
+      const can = CRAFTS.filter((x) => canMake(this.doc, x));
+      if (!can.length) return null;
+      const r = can[Math.floor(rand() * can.length)];
+      for (const [k, n] of Object.entries(r.needs)) take(this.doc, k, n);
+      const bag = stuff(this.doc).bag;
+      bag[r.id] = (bag[r.id] ?? 0) + 1;
+      track(this.doc, day, 'craft');
+      const first = see(this.doc, 'craft:' + r.id, now);
+      const g = GOOD.get(r.id)!;
+      return { text: `${name}做好了${g.name}${g.icon}${first ? '——第一次做就很像樣！' : '。'}`, icon: g.icon, star: first };
     }
     if (def.id === 'eat_home') {
       const r = eatDish(this.doc);
@@ -828,10 +903,14 @@ export class Sim {
       addMoodlet(c, { id: 'dish', text: r.mood, emo: 'happy', v: 0.08 + ITEM.get(r.id)!.rare * 0.04, hours: 4 }, now);
       return { text: `${name}把${ITEM.get(r.id)!.name}吃得一乾二淨。`, icon: ITEM.get(r.id)!.icon };
     }
-    const got = roll(def.id, w, rand);
+    const fishing = def.id === 'bc_fish';
+    const bias = fishing ? 1 + lv(c, 'fish') * 0.08 + (has(this.doc, 'rod') ? 0.6 : 0) : 1;
+    const got = roll(def.id, w, rand, bias, def.tags.includes('explore') ? 1 + lv(c, 'know') * 0.05 : 1);
     if (!got) return null;
     const it = ITEM.get(got)!;
     const first = gain(this.doc, got, id, now);
+    track(this.doc, day, 'find');
+    track(this.doc, day, 'find:' + it.kind);
     c.counters.finds = (c.counters.finds ?? 0) + 1;
     const verb = it.kind === 'fish' || got === 'old_boot' ? '釣到了' : it.kind === 'toy' ? '轉到了' : it.kind === 'find' ? '發現了' : '撿到了';
     if (it.rare >= 3) remember(c, { t: now, kind: 'find', text: `${verb}${it.name}`, with: [], emo: 'excited', importance: 0.25 + it.rare * 0.08 });

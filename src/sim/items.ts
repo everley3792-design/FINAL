@@ -111,13 +111,15 @@ export const LOOT: Record<string, { chance: number; drops: Drop[] }> = {
 };
 
 /** Roll a find for a finished action (null = nothing this time). */
-export function roll(actionId: string, w: WorldView, rand: () => number): string | null {
+export function roll(actionId: string, w: WorldView, rand: () => number, rareBias = 1, chanceMul = 1): string | null {
   const t = LOOT[actionId];
-  if (!t || rand() >= t.chance) return null;
+  if (!t || rand() >= Math.min(1, t.chance * chanceMul)) return null;
   const pool = t.drops.filter((d) => !d.when || d.when(w));
-  const total = pool.reduce((s, d) => s + d.w, 0);
+  // skill and tools: rare finds (★3+) weigh more
+  const wt = (d: Drop) => d.w * ((ITEM.get(d.id)?.rare ?? 0) >= 3 ? rareBias : 1);
+  const total = pool.reduce((s, d) => s + wt(d), 0);
   let r = rand() * total;
-  for (const d of pool) if ((r -= d.w) < 0) return d.id;
+  for (const d of pool) if ((r -= wt(d)) < 0) return d.id;
   return pool.length ? pool[pool.length - 1].id : null;
 }
 
@@ -131,7 +133,11 @@ export interface Stuff {
   dex: Record<string, DexEntry>;
   garden: Plot[];
 }
-export interface Plot { crop?: string; planted?: number; watered?: number; by?: string }
+export interface Plot { crop?: string; planted?: number; watered?: number; by?: string;
+  /** fertilised: grows 1.5× as fast */
+  fert?: boolean;
+  /** tended with the watering can: stays moist for two days */
+  can?: boolean }
 
 export const PLOTS = 4;
 export const stuff = (doc: LifeDoc): Stuff => (doc.stuff ??= { bag: {}, dex: {}, garden: Array.from({ length: PLOTS }, () => ({})) });
@@ -176,13 +182,13 @@ export const CROPS: CropDef[] = [
 export const CROP = new Map(CROPS.map((c) => [c.id, c]));
 const HOUR = 3_600_000;
 
-/** 0…1 growth; a plot left dry for more than a day grows at half speed. */
+/** 0…1 growth; a plot left dry for more than a day (two with the can) grows at half speed. */
 export function growth(p: Plot, now: number): number {
   const c = p.crop ? CROP.get(p.crop) : undefined;
   if (!c || p.planted === undefined) return 0;
   const age = (now - p.planted) / HOUR;
-  const dry = Math.max(0, (now - (p.watered ?? p.planted)) / HOUR - 24);
-  return Math.min(1, (age - dry * 0.5) / c.hours);
+  const dry = Math.max(0, (now - (p.watered ?? p.planted)) / HOUR - (p.can ? 48 : 24));
+  return Math.min(1, ((age - dry * 0.5) * (p.fert ? 1.5 : 1)) / c.hours);
 }
 export const STAGE_ZH = ['剛種下', '冒芽了', '長葉子', '快成熟', '可以收成'];
 export const stageOf = (p: Plot, now: number) => (p.crop ? (growth(p, now) >= 1 ? 4 : Math.min(3, Math.floor(growth(p, now) * 4))) : -1);
@@ -190,12 +196,12 @@ export const stageOf = (p: Plot, now: number) => (p.crop ? (growth(p, now) >= 1 
 export interface TendResult { kind: 'harvest' | 'plant' | 'water'; crop?: string; n?: number; golden?: boolean }
 
 /** One gardening session: harvest what's ripe, else plant an empty plot, else water. */
-export function tend(doc: LifeDoc, by: string, now: number, w: WorldView, rand: () => number): TendResult {
+export function tend(doc: LifeDoc, by: string, now: number, w: WorldView, rand: () => number, bonus = 0): TendResult {
   const g = stuff(doc).garden;
   const ripe = g.find((p) => p.crop && growth(p, now) >= 1);
   if (ripe) {
     const c = CROP.get(ripe.crop!)!;
-    const n = c.yield[0] + Math.floor(rand() * (c.yield[1] - c.yield[0] + 1));
+    const n = c.yield[0] + Math.floor(rand() * (c.yield[1] - c.yield[0] + 1)) + (rand() < bonus ? 1 : 0);
     // a well-kept plot (watered in the last half day) sometimes gives a golden tomato
     const golden = c.id === 'tomato' && now - (ripe.watered ?? 0) < 12 * HOUR && rand() < 0.15;
     gain(doc, c.id, by, now, n);
@@ -204,13 +210,15 @@ export function tend(doc: LifeDoc, by: string, now: number, w: WorldView, rand: 
     return { kind: 'harvest', crop: c.id, n, golden };
   }
   const empty = g.find((p) => !p.crop);
-  const can = CROPS.filter((c) => c.seasons.includes(w.season));
-  if (empty && can.length) {
-    const c = can[Math.floor(rand() * can.length)];
-    Object.assign(empty, { crop: c.id, planted: now, watered: now, by });
+  const fits = CROPS.filter((c) => c.seasons.includes(w.season));
+  if (empty && fits.length) {
+    const c = fits[Math.floor(rand() * fits.length)];
+    // bought supplies get used: fertiliser goes in at planting, the can keeps it moist
+    Object.assign(empty, { crop: c.id, planted: now, watered: now, by, fert: take(doc, 'fertilizer') || undefined, can: has(doc, 'can') || undefined });
     return { kind: 'plant', crop: c.id };
   }
-  for (const p of g) if (p.crop) p.watered = now;
+  const can = has(doc, 'can') || undefined;
+  for (const p of g) if (p.crop) { p.watered = now; p.can = can; }
   return { kind: 'water' };
 }
 
@@ -233,7 +241,7 @@ export const RECIPES: Recipe[] = [
   { id: 'cookies', needs: {}, hunger: 0.3, mood: '剛烤好的餅乾' },
 ];
 export const RECIPE = new Map(RECIPES.map((r) => [r.id, r]));
-export const canMake = (doc: LifeDoc, r: Recipe) => Object.entries(r.needs).every(([id, n]) => has(doc, id, n));
+export const canMake = (doc: LifeDoc, r: { needs: Record<string, number> }) => Object.entries(r.needs).every(([id, n]) => has(doc, id, n));
 
 /** Cook the best dish the bag allows (cookies need nothing). */
 export function cook(doc: LifeDoc, by: string, now: number): Recipe {

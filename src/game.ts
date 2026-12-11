@@ -27,6 +27,17 @@ import { Theater } from './theater';
 import { newLifeDoc } from './sim/life';
 import { native, parseEvents, summarize } from './bridge/native';
 import { bakeAtlas, type PetAtlas } from './bridge/atlas';
+import { buy as shopBuy, sell as shopSell, transact, nameOf, iconOf, type TxResult } from './econ/econ';
+import { board, claim as claimQuest } from './econ/quests';
+import { giftable, giftEffect, taste, TASTE_ICON, WISH_REWARD, type Taste } from './econ/gifts';
+import { listItem, tickStall, unlist } from './econ/workshop';
+import { JOB } from './econ/jobs';
+import { lv } from './econ/skills';
+import { festivalOn } from './econ/festivals';
+import { GOOD } from './econ/goods';
+import { RECIPE, stuff, CROPS } from './sim/items';
+import { see, track } from './econ/tally';
+import { addMoodlet, remember } from './sim/life';
 
 export interface ClockView { hm: string; date: string; phase: string; weather: Weather; season: Season; speed: number; paused: boolean; hour: number }
 
@@ -78,6 +89,10 @@ export class Game {
   guide = signal<{ step: number; done: boolean } | null>(null);
   /** what the camera shows: place on screen + camera mode */
   view = signal<{ place: Place; mode: CamMode }>({ place: 'out', mode: 'follow' });
+  /** short message at the bottom (transactions, rewards, refusals with the reason) */
+  toast = signal<{ text: string; kind: 'ok' | 'warn' | 'gift'; id: number } | null>(null);
+  /** finished, unclaimed quests (nav badge) */
+  questReady = signal(0);
   /** Android shell state (desktop pets); `available` is false in a browser. */
   nativeState = signal({ available: native.available, overlay: false, running: false });
 
@@ -137,6 +152,7 @@ export class Game {
     this.sim.onChange = () => { this.lifeVer.value++; };
     this.sim.onFurn = () => { this.stage.paintFurn(doc.life); this.lifeVer.value++; };
     this.stage.paintFurn(doc.life);
+    this.sim.onWork = (id, job, day, at) => this.payWage(id, job, day, at);
     this.sim.onScene = (kind, a, b) => { if (this.phase.value === 'play' && !document.hidden) this.theater.request(kind, a, b); };
     this.stage.onTick = (dt) => {
       this.sim.frame(dt);
@@ -174,6 +190,7 @@ export class Game {
         this.clockView.value = v;
         this.stage.setWeather(v.weather);
       }
+      this.econTick();
       if (++persistTick % 15 === 0) {
         this.stage.actors.forEach((a) => a.persist());
         this.save();
@@ -469,6 +486,146 @@ export class Game {
     this.save();
   }
 
+  // ---------------------------------------------------------- economy (P9)
+
+  /** One-line feedback; refusals always say why. */
+  say(text: string, kind: 'ok' | 'warn' | 'gift' = 'ok') {
+    const id = Date.now();
+    this.toast.value = { text, kind, id };
+    setTimeout(() => { if (this.toast.value?.id === id) this.toast.value = null; }, kind === 'warn' ? 3600 : 2600);
+  }
+
+  /** After any money/bag change: refresh what the UI shows and save (one write for everything). */
+  private settle(r: TxResult, okText?: string) {
+    if (!r.ok) { this.say(r.msg, 'warn'); this.haptic(20); return false; }
+    this.coins.value = this.doc.ledger.coins;
+    this.lifeVer.value++;
+    this.refreshQuests();
+    this.save();
+    if (okText) this.say(okText);
+    this.haptic(8);
+    return true;
+  }
+
+  day() { return this.clock.dayIndex(); }
+  festival() { return festivalOn(this.clock.date()); }
+
+  buy(id: string, n = 1) {
+    const g = GOOD.get(id);
+    return this.settle(shopBuy(this.doc, id, n, this.day(), this.clock.now(), this.festival()?.id), `買了${g?.name ?? id}${n > 1 ? ` ×${n}` : ''}`);
+  }
+  sell(id: string, n = 1) {
+    return this.settle(shopSell(this.doc, id, n, this.day(), this.clock.now()), `賣掉了${nameOf(id)}${n > 1 ? ` ×${n}` : ''}`);
+  }
+  claim(key: string) {
+    const b = this.quests();
+    const q = [...b.daily, ...b.weekly, ...b.fest, ...b.ach].find((x) => x.key === key);
+    const r = claimQuest(this.doc, key, this.clock.now(), this.day(), this.clock.date(), this.clock.season());
+    const got = q ? [q.def.coins ? `${q.def.coins} 金幣` : '', ...Object.entries(q.def.items ?? {}).map(([k, n]) => `${iconOf(k)}${nameOf(k)}${n > 1 ? `×${n}` : ''}`)].filter(Boolean).join('、') : '';
+    return this.settle(r, `領到了 ${got}`);
+  }
+  quests() { return board(this.doc, this.day(), this.clock.date(), this.clock.season()); }
+  refreshQuests() { this.questReady.value = this.quests().ready; }
+  listItem(item: string, price: number) { return this.settle(listItem(this.doc, item, price, this.clock.now(), this.day()), `${nameOf(item)}上架了`); }
+  unlist(id: string) { return this.settle(unlist(this.doc, id, this.clock.now(), this.day()), '下架了，東西放回包包'); }
+
+  /** Fertilise a planted plot by hand (garden UI). */
+  fertilize(i: number) {
+    const p = stuff(this.sim.doc).garden[i];
+    if (!p?.crop) return this.say('這塊地還沒種東西', 'warn');
+    if (p.fert) return this.say('已經施過肥了', 'warn');
+    this.settle(transact(this.doc, `fert:${i}:${this.clock.now()}`, '施肥', { items: { fertilizer: -1 }, also: () => { p.fert = true; } }, this.clock.now(), this.day()), `${CROPS.find((c) => c.id === p.crop)?.seed ?? '作物'}施了肥，會長得快一些`);
+  }
+
+  setJob(id: string, job: string | null) {
+    const c = this.sim.life(id);
+    if (!c) return;
+    c.job = job ?? undefined;
+    this.lifeVer.value++;
+    this.save();
+    const j = job ? JOB.get(job) : null;
+    this.say(j ? `${this.sim.name(id)}開始當${j.name}了（${j.hours[0]}:00–${j.hours[1]}:00）` : `${this.sim.name(id)}辭掉了工作`);
+  }
+
+  private payWage(id: string, job: string, day: number, at: number) {
+    const j = JOB.get(job), c = this.sim.life(id);
+    if (!j || !c) return;
+    const wage = Math.round(j.wage * (1 + 0.05 * lv(c, j.skill)));
+    const r = transact(this.doc, `job:${id}:${day}`, `${this.sim.name(id)}的${j.name}薪水`, { coins: wage }, at, day);
+    if (r.ok) {
+      this.coins.value = this.doc.ledger.coins;
+      this.refreshQuests();
+      this.save();
+      if (this.ready && !document.hidden) this.say(`${this.sim.name(id)}下班了，帶回 ${wage} 金幣 ${j.icon}`);
+    }
+  }
+
+  /**
+   * Give something from the bag. The item, the reaction and any wish come
+   * true in one step; the wish reward has its own receipt (`wish:<char>:<n>`).
+   */
+  give(id: string, item: string): Taste | null {
+    const rec = this.doc.characters.find((c) => c.id === id), c = this.sim.life(id), a = this.actor(id);
+    if (!rec || !c) return null;
+    if (!giftable(item)) { this.say(`${nameOf(item)}不能送人`, 'warn'); return null; }
+    const now = this.clock.now(), day = this.day(), name = rec.name;
+    const t = taste(rec, c, item);
+    const fx = giftEffect(t);
+    const nm = nameOf(item);
+    const hunger = GOOD.get(item)?.hunger ?? RECIPE.get(item)?.hunger;
+    const r = transact(this.doc, `gift:${id}:${now}:${item}`, `送${name}${nm}`, { items: { [item]: -1 }, also: () => {
+      (c.likesFound ??= {})[item] = t;
+      addMoodlet(c, { id: 'gift', text: `收到${nm}`, emo: t >= 1 ? 'happy' : t < 0 ? 'grumpy' : 'content', v: fx.mood, hours: t === 2 ? 24 : 8 }, now);
+      c.needs.fun = Math.min(1, c.needs.fun + fx.fun);
+      if (hunger) c.needs.hunger = Math.min(1, c.needs.hunger + hunger * 0.6);
+      track(this.sim.doc, day, 'gift');
+      if (t === 2) { track(this.sim.doc, day, 'gift:love'); remember(c, { t: now, kind: 'gift', text: `收到超喜歡的${nm}`, with: [], emo: 'happy', importance: 0.5 }); }
+      this.sim.journal({ t: now, who: [id], text: `你送了${nm}${iconOf(item)}給${name}——${GIFT_JOURNAL[t + 2]}`, star: t === 2 });
+    } }, now, day);
+    if (!this.settle(r)) return null;
+    a?.emote(TASTE_ICON[t]);
+    if (a && a.body !== 'sleep') { a.say(giftLine(t, c), 3); a.command(t >= 1 ? { k: 'hop' } : { k: 'wave' }); }
+    this.say(`${name}：${['討厭', '不太喜歡', '還可以', '喜歡', '超喜歡'][t + 2]}${nm} ${TASTE_ICON[t]}`, 'gift');
+    // a wish come true
+    if (c.wish?.item === item) {
+      const w = c.wish;
+      const rw = transact(this.doc, `wish:${id}:${w.n}`, `實現${name}的願望`, { coins: WISH_REWARD, also: () => {
+        c.wish = undefined;
+        c.counters.wishes = w.n;
+        track(this.sim.doc, day, 'wish');
+        addMoodlet(c, { id: 'wish', text: `願望實現了：${nm}`, emo: 'excited', v: 0.35, hours: 24 }, now);
+        remember(c, { t: now, kind: 'wish', text: `一直想要的${nm}，終於得到了`, with: [], emo: 'excited', importance: 0.7 });
+        this.sim.journal({ t: now, who: [id], text: `${name}一直想要的${nm}，終於實現了！`, star: true, sfx: '哇——！' });
+      } }, now, day);
+      if (this.settle(rw)) { a?.emote('🌠'); this.say(`實現了${name}的願望！+${WISH_REWARD} 金幣 🌠`, 'gift'); }
+    }
+    return t;
+  }
+
+  /** Mark today's festival as attended (achievements) — called while a festival is on. */
+  private attend() {
+    const f = this.festival();
+    if (f && see(this.sim.doc, 'festday:' + f.id + ':' + this.clock.date().getFullYear(), this.clock.now())) {
+      see(this.sim.doc, 'fest:' + f.id, this.clock.now());
+      this.sim.journal({ t: this.clock.now(), who: [], text: `今天是${f.name}${f.icon}！${f.desc}`, star: true });
+      this.lifeVer.value++;
+    }
+  }
+
+  /** Once per real second: the workshop stall, festival attendance, quest badge. */
+  private econTick() {
+    if (!this.ready || !this.doc.life) return;
+    const sold = tickStall(this.doc, this.clock.now(), this.day(), Math.random);
+    if (sold.length) {
+      this.coins.value = this.doc.ledger.coins;
+      this.lifeVer.value++;
+      this.save();
+      this.say(`工坊賣出了${sold.map((l) => nameOf(l.item)).join('、')}（+${sold.reduce((s, l) => s + l.price, 0)} 金幣）`);
+    }
+    this.attend();
+    this.refreshQuests();
+  }
+
   readClock(): ClockView {
     const c = this.clock, d = c.date();
     return {
@@ -606,6 +763,20 @@ export class Game {
     this.lifeVer.value++;
     this.save();
   }
+}
+
+const GIFT_JOURNAL = ['牠皺起眉頭，默默把它推了回來。', '牠收下了，表情有點複雜。', '牠點點頭收下了。', '牠開心地收下，還轉了一圈。', '牠眼睛整個亮起來，抱著不放！'];
+function giftLine(t: Taste, c: { pers: { traits: string[]; dims: { outgoing: number } } }) {
+  const shy = c.pers.traits.includes('shy') || c.pers.dims.outgoing < 0.3;
+  const L: Record<number, string[]> = {
+    2: shy ? ['欸、欸？給我的嗎……謝、謝謝……', '……我會好好珍惜的。'] : ['哇——！這個我超喜歡！', '你怎麼知道我想要這個？！'],
+    1: shy ? ['……謝謝。', '嘿嘿……'] : ['謝謝你！', '好開心～'],
+    0: ['喔，謝謝。', '嗯，收下了。'],
+    [-1]: ['呃……謝謝？', '這個……嗯。'],
+    [-2]: ['……我不太需要這個。', '欸——我不喜歡這個啦。'],
+  };
+  const arr = L[t];
+  return arr[Math.floor(Math.random() * arr.length)];
 }
 
 export const game = new Game();

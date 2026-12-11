@@ -8,6 +8,10 @@ import { ACTION } from '../sim/actions';
 import { LOC } from '../world/locations';
 import { archetype, DIMS, TRAIT } from '../sim/personality';
 import type { Choice } from '../sim/brain';
+import { level, MAX_LV, SKILLS, xpFor } from '../econ/skills';
+import { JOBS, JOB } from '../econ/jobs';
+import { TASTE_ICON, TASTE_ZH, type Taste } from '../econ/gifts';
+import { iconOf, nameOf } from '../econ/econ';
 
 export const swatch = (c: CharacterRecord) => ({ background: `linear-gradient(135deg, ${c.look.body} 55%, ${c.look.accent} 55%)` });
 
@@ -96,6 +100,8 @@ export function StatusPanel({ id }: { id: string }) {
         </section>
       )}
 
+      {life && <Skills id={id} />}
+
       {life && life.moodlets.length > 0 && (
         <section>
           <h4>心情</h4>
@@ -150,6 +156,64 @@ export function StatusPanel({ id }: { id: string }) {
       {p.likes.length > 0 && <div class="st-tags"><span>喜歡</span>{p.likes.map((x) => <i key={x}>{x}</i>)}</div>}
       {p.dislikes.length > 0 && <div class="st-tags neg"><span>不喜歡</span>{p.dislikes.map((x) => <i key={x}>{x}</i>)}</div>}
     </div>
+  );
+}
+
+const DOW = ['日', '一', '二', '三', '四', '五', '六'];
+
+/** Skills, part-time job, wish and the gift tastes found so far (P9). */
+function Skills({ id }: { id: string }) {
+  const life = game.sim.life(id)!;
+  const [pickJob, setPickJob] = useState(false);
+  const job = life.job ? JOB.get(life.job) : null;
+  const found = Object.entries(life.likesFound ?? {}).sort((a, b) => b[1] - a[1]);
+  const sk = SKILLS.map((s) => { const xp = life.skills?.[s.id] ?? 0, l = level(xp); return { s, l, frac: l >= MAX_LV ? 1 : (xp - xpFor(l)) / (xpFor(l + 1) - xpFor(l)) }; });
+  return (
+    <>
+      <section>
+        <h4>技能</h4>
+        <div class="skills">
+          {sk.map(({ s, l, frac }) => (
+            <div key={s.id} class={`skill ${l ? '' : 'zero'}`} title={s.perk}>
+              <span>{s.icon} {s.name}</span>
+              <i class="bar"><i style={{ width: `${Math.round(frac * 100)}%` }} /></i>
+              <em>Lv{l}</em>
+            </div>
+          ))}
+        </div>
+        <p class="hint">做越多相關的事，技能越高：{sk.filter((x) => x.l > 0).map((x) => x.s.perk).slice(0, 2).join('；') || '釣魚、做菜、園藝、看書、表演……都會慢慢變厲害。'}</p>
+      </section>
+      <section>
+        <h4>工作</h4>
+        {job ? (
+          <div class="job-card">
+            <span class="q-ic">{job.icon}</span>
+            <div><b>{job.name}</b><small>{LOC.get(job.place)!.name}・星期{job.days.map((d) => DOW[d]).join('')}・{job.hours[0]}:00–{job.hours[1]}:00・日薪 🪙{job.wage}{life.workedDay === game.day() ? '・今天上過班了' : ''}</small></div>
+            <button class="btn mini ghost" onClick={() => setPickJob(!pickJob)}>換工作</button>
+          </div>
+        ) : <p class="hint">還沒有工作。有工作的夥伴會在上班時間自己出門，每天領一次薪水。<button class="btn mini" onClick={() => setPickJob(!pickJob)}>找工作</button></p>}
+        {pickJob && (
+          <ul class="jobs">
+            {JOBS.map((j) => (
+              <li key={j.id} class={life.job === j.id ? 'on' : ''}>
+                <button onClick={() => { game.setJob(id, j.id); setPickJob(false); }}>
+                  <span>{j.icon}</span><b>{j.name}</b><small>{LOC.get(j.place)!.name}・{j.hours[0]}–{j.hours[1]} 點・🪙{j.wage}/天・練{SKILLS.find((s) => s.id === j.skill)!.name}</small>
+                </button>
+              </li>
+            ))}
+            {life.job && <li><button onClick={() => { game.setJob(id, null); setPickJob(false); }}><span>🏖️</span><b>辭職</b><small>專心過日子</small></button></li>}
+          </ul>
+        )}
+      </section>
+      {(life.wish || found.length > 0) && (
+        <section>
+          <h4>喜好</h4>
+          {life.wish && <p class="wish-line">🌠 最近一直想要<b>{iconOf(life.wish.item)}{nameOf(life.wish.item)}</b>——送給牠就能實現願望。</p>}
+          {found.length > 0 && <div class="st-tags tastes">{found.map(([it, t]) => <i key={it} class={t > 0 ? 'pos' : t < 0 ? 'neg' : ''} title={TASTE_ZH[t as Taste]}>{iconOf(it)} {nameOf(it)} {TASTE_ICON[t as Taste]}</i>)}</div>}
+          <p class="hint">送過的東西會記下牠的反應。每個夥伴都有自己的口味，有些喜好是猜不到的。</p>
+        </section>
+      )}
+    </>
   );
 }
 

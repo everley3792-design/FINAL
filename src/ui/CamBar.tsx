@@ -7,6 +7,7 @@ import { useState } from 'preact/hooks';
 import { LOC } from '../world/locations';
 import { game } from '../game';
 import type { CamMode } from '../render/stage';
+import { QuickBag } from './QuickBag';
 
 const MODES: [CamMode, string, string, string][] = [
   ['follow', '跟隨', '鏡頭跟著目前的夥伴，進屋也會一起進去', 'M12 12.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 19.5c.8-3 3.2-4.5 6-4.5s5.2 1.5 6 4.5M4 8V5h3M20 8V5h-3M4 16v3h3M20 16v3h-3'],
@@ -36,6 +37,7 @@ export function CamBar() {
           <Icon d={inside || town ? DOOR_OUT : DOOR_IN} />
           <span>{inside ? '戶外' : town ? '小島' : '屋內'}</span>
         </button>
+        <QuickBag />
       </div>
       {(inside || town) && <div class="place-tag">{LOC.get(v.place)!.name}</div>}
       {open && (

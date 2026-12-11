@@ -78,8 +78,7 @@ export class GameClock {
 
   /** Local calendar day index of game time — use this for all daily systems. */
   dayIndex(): number {
-    const d = this.date();
-    return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
+    return dayOf(this.now());
   }
 
   hour(): number {
@@ -127,4 +126,10 @@ export function hash01(n: number): number {
   x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
   x ^= x >>> 16;
   return (x >>> 0) / 4294967296;
+}
+
+/** Local calendar day index of any game timestamp (same scale as `dayIndex`). */
+export function dayOf(t: number): number {
+  const d = new Date(t);
+  return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS);
 }

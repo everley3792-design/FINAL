@@ -16,6 +16,7 @@
  * through `SocialCtx`, so it runs the same live, during offline catch-up and
  * in the headless 7-day story test.
  */
+import { see } from '../econ/tally';
 import {
   addMoodlet, clamp, relKey, remember,
   type CharLife, type Circle, type Identity, type JournalEntry, type LifeDoc, type Plan, type Proposal,
@@ -227,6 +228,7 @@ function to(ctx: SocialCtx, r: Rel, a: string, b: string, s: RelState, why: stri
   if (from === s) return;
   r.state = s;
   r.since = ctx.now;
+  see(ctx.doc, 'rel:' + s, ctx.now); // achievements: the island's firsts
   (r.hist ??= []).push({ t: ctx.now, s, why });
   if (r.hist.length > 30) r.hist.splice(0, r.hist.length - 30);
   if (line) ctx.journal({ t: ctx.now, who: [a, b], text: line, sfx: opts.sfx, star: opts.star ?? (s !== 'acquaint') });

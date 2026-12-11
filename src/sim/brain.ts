@@ -19,6 +19,7 @@ import { SPOT } from '../world/spots';
 import { isOpen, pathTo } from '../world/locations';
 import { avoids, stateOf } from './social';
 import { canMake, CROPS, growth, RECIPES } from './items';
+import { CRAFTS } from '../econ/goods';
 import { FURN_KEYS, isDirty, keyOfSpot } from '../world/furniture';
 
 export interface Agent {
@@ -84,6 +85,8 @@ function personal(self: Agent, a: ActionDef): number {
 
 /** Things waiting at home make their chores more tempting (P8). */
 function chores(doc: LifeDoc, a: ActionDef, w: WorldView): number {
+  // a shift waiting: they go to work (req already checked it's theirs, today, on hours)
+  if (a.req && a.tags.includes('job')) return 1;
   // furniture: broken things can't be used, dirty ones are less inviting, mess calls for tidying
   if (doc.furn) {
     const k = keyOfSpot(a.at);
@@ -95,7 +98,7 @@ function chores(doc: LifeDoc, a: ActionDef, w: WorldView): number {
       if (mess) return 1 + mess * 0.45;
     }
   }
-  if (!doc.stuff) return 1;
+  if (!doc.stuff) return a.id === 'craft' ? 0 : 1;
   const now = doc.lastTick;
   if (a.id === 'garden') {
     const g = doc.stuff.garden;
@@ -104,6 +107,7 @@ function chores(doc: LifeDoc, a: ActionDef, w: WorldView): number {
     return 1;
   }
   if (a.id === 'cook') return RECIPES.some((r) => r.id !== 'cookies' && canMake(doc, r)) ? 1.5 : 1;
+  if (a.id === 'craft') return CRAFTS.some((r) => canMake(doc, r)) ? 1.6 : 0;
   if (a.id === 'eat_home') return RECIPES.some((r) => (doc.stuff!.bag[r.id] ?? 0) > 0) ? 1.3 : 1;
   return 1;
 }
@@ -148,9 +152,12 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
   for (const a of ACTIONS) {
     if (a.when && !a.when(w)) continue;
     if (a.only && a.only !== self.place) continue;
+    if (a.req && !a.req(c, w)) continue;
     const spot = a.at !== 'wander' && a.at !== 'here' && a.at !== 'partner' ? SPOT.get(a.at) : null;
     if (spot && !isOpen(spot.place, w.hour)) continue;
     let base = needValue(c, a);
+    // a shift is a duty, not a need: the responsible feel it most
+    if (a.req && a.tags.includes('job')) base = 1.1 + c.pers.dims.responsible * 1.1;
     if (a.id === 'sleep_home' && inBedTime(w.hour, c.pers.traits)) base = 2.5 + urgency(c.needs.energy) * 4;
     if (base <= 0) continue;
     let s = base * personal(self, a) * context(self, a, w) * chores(doc, a, w);

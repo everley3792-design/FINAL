@@ -106,12 +106,16 @@ export function App() {
       {migrated && (
         <div class="toast-card" role="status" onClick={() => (game.migrated.value = null)}>{migrated}</div>
       )}
+      {game.toast.value && (
+        <div key={game.toast.value.id} class={`toast ${game.toast.value.kind}`} role={game.toast.value.kind === 'warn' ? 'alert' : 'status'} onClick={() => (game.toast.value = null)}>{game.toast.value.text}</div>
+      )}
 
       <nav class="bottom-nav" aria-label="主選單">
         {NAV.map(([k, label, d]) => (
           <button key={k} class={`nav-btn ${tab === k ? 'on' : ''}`} onClick={() => go(k)} aria-current={tab === k}>
             <Icon d={d} />
             <span>{label}</span>
+            {k === 'daily' && game.questReady.value > 0 && <em class="badge" aria-label={`${game.questReady.value} 個獎勵可以領`}>{game.questReady.value}</em>}
           </button>
         ))}
       </nav>

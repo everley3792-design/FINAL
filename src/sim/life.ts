@@ -66,6 +66,16 @@ export interface CharLife {
   /** traits the player declined or asked never to propose again */
   noPropose: string[];
   secrets?: Secret[];
+  /** P9: skill experience */
+  skills?: Partial<Record<import('../econ/skills').SkillId, number>>;
+  /** P9: part-time job id */
+  job?: string;
+  /** P9: last day a shift was worked */
+  workedDay?: number;
+  /** P9: what they wish for right now */
+  wish?: { item: string; since: number; n: number };
+  /** P9: gift reactions the player has discovered (item → -2..2) */
+  likesFound?: Record<string, number>;
 }
 
 export interface JournalEntry {
@@ -171,6 +181,14 @@ export interface LifeDoc {
   /** P8: household bag, collection log (圖鑑) and garden plots */
   stuff?: import('./items').Stuff;
   /** P8: furniture state (開／關, dirt, broken) by role */
+  /** P9: progress counters for quests and achievements */
+  tally?: import('../econ/tally').Tally;
+  /** P9: the workshop stall */
+  stall?: import('../econ/workshop').Stall;
+  /** P9: photo album entries (images live in the asset store) */
+  album?: { id: string; t: number; place: string; who: string[]; cap?: string; fav?: boolean; auto?: string }[];
+  /** P9: claimed quests and today's draw */
+  quests?: import('../econ/quests').QuestState;
   furn?: Record<import('../world/furniture').FurnKey, import('../world/furniture').FurnState>;
 }
 

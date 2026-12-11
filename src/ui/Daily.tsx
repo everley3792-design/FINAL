@@ -4,6 +4,7 @@ import { TRAIT } from '../sim/personality';
 import type { RelAct } from '../sim/life';
 import { useState } from 'preact/hooks';
 import { EventEditor, Line, Timeline } from './Memories';
+import { QuestPanel } from './Quests';
 
 const REL_BTN: Record<RelAct, [string, string]> = {
   confess: ['讓牠告白', '再等等'], propose: ['讓牠求婚', '再等等'], wed: ['辦婚禮', '再等等'],
@@ -12,18 +13,19 @@ const REL_BTN: Record<RelAct, [string, string]> = {
 
 export function DailyPanel({ onSettings }: { onSettings: () => void }) {
   void game.lifeVer.value;
-  const [view, setView] = useState<'today' | 'memories' | 'custom'>('today');
+  const [view, setView] = useState<'today' | 'quests' | 'memories' | 'custom'>('today');
   const life = game.sim.doc;
   if (!life) return null;
   const props = life.proposals;
   const entries = [...life.journal].reverse().slice(0, 60);
   const seg = (
     <div class="seg daily-seg" role="tablist">
-      {([['today', '今天'], ['memories', '回憶'], ['custom', '自訂事件']] as const).map(([k, l]) => (
-        <button key={k} role="tab" aria-selected={view === k} class={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>
+      {([['today', '今天'], ['quests', '任務'], ['memories', '回憶'], ['custom', '自訂事件']] as const).map(([k, l]) => (
+        <button key={k} role="tab" aria-selected={view === k} class={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}{k === 'quests' && game.questReady.value > 0 && <em class="badge">{game.questReady.value}</em>}</button>
       ))}
     </div>
   );
+  if (view === 'quests') return <div class="daily">{seg}<QuestPanel /></div>;
   if (view === 'memories') return <div class="daily">{seg}<Timeline /></div>;
   if (view === 'custom') return <div class="daily">{seg}<EventEditor /></div>;
   const fav = (e: (typeof entries)[number]) => { e.fav = !e.fav; game.lifeVer.value++; game.save(); };
