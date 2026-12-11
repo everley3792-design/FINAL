@@ -163,6 +163,7 @@ const meta = await G(() => window.OCS.sim.doc.album[0]);
 check('a photo can be captioned and marked favourite', meta.cap === '第一張照片' && meta.fav === true, JSON.stringify({ cap: meta.cap, fav: meta.fav }));
 await page.screenshot({ path: path.join(out, 'p9-photo.png') });
 await G(() => window.OCS.back());
+await page.waitForTimeout(600); // past the sheet's close animation: a closing sheet is still in the DOM
 check('the back button closes the photo, not the album behind it', (await page.locator('.ph-view').count()) === 0 && (await page.locator('.ph-grid').count()) === 1);
 await page.click('.ph-thumb');
 await page.waitForSelector('.ph-view img');

@@ -13,6 +13,7 @@ const outDir = process.env.SHOT_DIR || path.join(root, 'shots');
 
 const cpu = Number((process.argv.find((a) => a.startsWith('--cpu=')) ?? '--cpu=1').slice(6)) || 1;
 // plan §acceptance: under 4× CPU throttling the home screen keeps long frames < 2%
+// (median of three 300-frame windows; DOM size and idle mutations use the worst window)
 const BUDGET = { longFramePct: cpu > 1 ? 2 : 5, domNodes: 800, idleMutationsPerFrame: 0.2 };
 
 const browser = await chromium.launch();
@@ -33,7 +34,10 @@ if (cpu > 1) {
   await page.waitForTimeout(1500);
 }
 
-const stats = await page.evaluate(() => new Promise((res) => {
+// three windows of 300 frames, judged on the median: on a shared machine a
+// single window of the same build swings from 0.3% to 6% (measured), which
+// makes one sample a coin toss rather than a measurement
+const windowStats = () => page.evaluate(() => new Promise((res) => {
   let muts = 0, frames = 0, long = 0, last = performance.now(), worst = 0;
   const mo = new MutationObserver((l) => { muts += l.length; });
   mo.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -44,6 +48,11 @@ const stats = await page.evaluate(() => new Promise((res) => {
   };
   requestAnimationFrame(f);
 }));
+const windows = [];
+for (let i = 0; i < 3; i++) windows.push(await windowStats());
+const byLong = [...windows].sort((a, b) => a.long - b.long);
+const stats = { ...byLong[1], worst: Math.max(...windows.map((w) => w.worst)), muts: Math.max(...windows.map((w) => w.muts)), nodes: Math.max(...windows.map((w) => w.nodes)) };
+stats.windowsLongPct = windows.map((w) => +((w.long / w.frames) * 100).toFixed(1));
 const longPct = (stats.long / stats.frames) * 100;
 const mutPerFrame = stats.muts / stats.frames;
 

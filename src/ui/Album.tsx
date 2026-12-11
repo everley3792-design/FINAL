@@ -1,5 +1,5 @@
 /** 相簿: every photo taken (by hand or at a 小劇場 moment), with captions and favourites. */
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { game } from '../game';
 import { LOC } from '../world/locations';
@@ -42,14 +42,17 @@ function Viewer({ id, onClose }: { id: string; onClose: () => void }) {
   const [sure, setSure] = useState(false);
   // a local draft: the sim re-renders this panel often, and a controlled input would lose what is being typed
   const [draft, setDraft] = useState<string | null>(null);
-  // the back button / Escape close the photo first, not the sheet behind it
+  // the back button / Escape close the photo first, not the sheet behind it.
+  // The latest onClose is read through a ref so the layer registers once, not
+  // on every re-render (the sim re-renders this panel each tick).
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const back = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); onClose(); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('ocs:back', back, { capture: true });
+    const off = game.pushBack(() => close.current());
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close.current(); } };
     window.addEventListener('keydown', key);
-    return () => { window.removeEventListener('ocs:back', back, { capture: true }); window.removeEventListener('keydown', key); };
-  }, [onClose]);
+    return () => { off(); window.removeEventListener('keydown', key); };
+  }, []);
   if (!p) return null;
   const commit = () => { if (draft !== null && draft !== (p.cap ?? '')) game.editPhoto(id, { cap: draft }); setDraft(null); };
   const names = p.who.map((w) => game.sim.name(w)).filter(Boolean).join('、');

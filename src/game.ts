@@ -792,8 +792,22 @@ export class Game {
     void this.store.flush();
   }
 
+  /** Overlays above the sheets (the photo viewer…), top-most last. */
+  private backLayers: Array<() => void> = [];
+
+  /** Register an overlay that the back button closes before the sheet under it.
+   *  Returns the unregister call. Ordering lives here, not in event-listener
+   *  order: at the window target, Chromium runs listeners in registration order
+   *  whatever their phase, so a later overlay could not pre-empt the App. */
+  pushBack(close: () => void): () => void {
+    this.backLayers.push(close);
+    return () => { const i = this.backLayers.lastIndexOf(close); if (i >= 0) this.backLayers.splice(i, 1); };
+  }
+
   /** Android back button: close the top-most UI layer. Returns false when there was none. */
   back(): boolean {
+    const top = this.backLayers[this.backLayers.length - 1];
+    if (top) { top(); return true; }
     const ev = new Event('ocs:back', { cancelable: true });
     window.dispatchEvent(ev);
     if (ev.defaultPrevented) return true;

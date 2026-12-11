@@ -31,7 +31,9 @@ await G(() => window.OCS.updateSettings({ quality: 'quality' }));
 // ---- sound: silent until the first touch, then the island is audible
 check('audio waits for a user gesture (autoplay rules)', ['none', 'suspended'].includes(await G(() => window.OCS.sound.state)));
 await at(6, 10, 10);
-await page.mouse.click(200, 400);
+// the first touch lands on the active nav tab: any element unlocks, and a tap
+// on the island could arm a character's pie menu over the nav bar
+await page.click('.nav-btn.on');
 await page.waitForFunction(() => window.OCS.sound.state === 'running', null, { timeout: 5000 }).catch(() => {});
 await page.waitForTimeout(2500);
 const lvl = await G(() => ({ s: window.OCS.sound.state, l: window.OCS.sound.level(), m: window.OCS.sound.current }));
@@ -100,6 +102,15 @@ const contrastScan = () => G(() => {
   }
   return { n, bad: [...new Set(bad)] };
 });
+// wait until the open sheet has finished sliding in (or the closing one is gone):
+// a fixed delay scans half a sheet when the machine is busy
+const settled = () => page.waitForFunction(() => {
+  const s = document.querySelector('.sheet-root.in .sheet');
+  const y = s ? Math.round(s.getBoundingClientRect().top) : -1;
+  const done = y === window.__sheetY && !document.querySelector('.sheet-root:not(.in)');
+  window.__sheetY = y;
+  return done;
+}, null, { polling: 120, timeout: 5000 }).catch(() => {});
 const panels = [['夥伴', 'pals'], ['世界', 'world'], ['創作', 'create'], ['日常', 'daily']];
 for (const theme of ['light', 'dark']) {
   await G((t) => window.OCS.updateSettings({ theme: t }), theme);
@@ -107,15 +118,17 @@ for (const theme of ['light', 'dark']) {
   for (const [label, key] of panels) {
     await G(() => window.dispatchEvent(new Event('ocs:back', { cancelable: true })));
     await page.click(`.nav-btn:has-text("${label}")`);
-    await page.waitForTimeout(450);
+    await page.waitForTimeout(200);
+    await settled();
     const r = await contrastScan();
-    all.n += r.n; all.bad.push(...r.bad.map((b) => `${key}: ${b}`));
+    all.n += r.n; all.bad.push(...r.bad.map((b) => `${key}: ${b}`)); all.per = `${all.per ?? ''}${key} ${r.n} `;
     await page.screenshot({ path: path.join(out, `p10-${theme}-${key}.png`) });
   }
   await G(() => window.dispatchEvent(new Event('ocs:back', { cancelable: true })));
+  await settled();
   const home = await contrastScan();
   all.n += home.n; all.bad.push(...home.bad.map((b) => `home: ${b}`));
-  check(`${theme} theme: all visible text meets WCAG contrast (${all.n} checked)`, all.n > 60 && all.bad.length === 0, all.bad.slice(0, 6).join(' | '));
+  check(`${theme} theme: all visible text meets WCAG contrast (${all.n} checked)`, all.n > 60 && all.bad.length === 0, all.bad.length ? all.bad.slice(0, 6).join(' | ') : `${all.per}home ${home.n}`);
 }
 check('the theme is applied to the document and the status bar color', await G(() => document.documentElement.dataset.theme === 'dark' && document.querySelector('meta[name=theme-color]')?.getAttribute('content') === '#1E2530'));
 await G(() => window.OCS.updateSettings({ theme: 'light' }));

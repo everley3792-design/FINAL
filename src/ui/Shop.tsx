@@ -20,6 +20,30 @@ export function ShopPanel() {
   );
 }
 
+type Offer = ReturnType<typeof shopToday>[number];
+
+/** One shop row. Top-level so re-renders (coins, life ticks) patch the row
+ *  instead of remounting it: a remount replaces the buy button under the
+ *  player's finger. */
+function Card({ o, coins }: { o: Offer; coins: number }) {
+  const g = o.good;
+  const has = g.once && owns(game.doc, g.id);
+  return (
+    <li class={`good ${o.featured ? 'feat' : ''}`}>
+      <span class="g-ic" aria-hidden="true">{g.icon}</span>
+      <div class="g-tx">
+        <b>{g.name}{count(game.doc, g.id) > 0 && !g.once && <small> ・有 {count(game.doc, g.id)}</small>}</b>
+        <small>{g.desc}</small>
+      </div>
+      {has ? <span class="q-tag">已擁有</span> : (
+        <button class={`btn mini ${coins < o.price ? 'ghost' : ''}`} onClick={() => game.buy(g.id)} aria-label={`買${g.name}，${o.price} 金幣`}>
+          {o.featured && <s>{g.price}</s>}🪙{o.price}
+        </button>
+      )}
+    </li>
+  );
+}
+
 const ORDER: GoodKind[] = ['festival', 'gift', 'food', 'garden', 'tool'];
 
 function Buy() {
@@ -29,36 +53,18 @@ function Buy() {
   const fest = game.festival();
   const offers = shopToday(game.day(), fest?.id);
   const featured = offers.filter((o) => o.featured);
-  const Card = ({ o }: { o: (typeof offers)[number] }) => {
-    const g = o.good;
-    const has = g.once && owns(game.doc, g.id);
-    return (
-      <li class={`good ${o.featured ? 'feat' : ''}`}>
-        <span class="g-ic" aria-hidden="true">{g.icon}</span>
-        <div class="g-tx">
-          <b>{g.name}{count(game.doc, g.id) > 0 && !g.once && <small> ・有 {count(game.doc, g.id)}</small>}</b>
-          <small>{g.desc}</small>
-        </div>
-        {has ? <span class="q-tag">已擁有</span> : (
-          <button class={`btn mini ${coins < o.price ? 'ghost' : ''}`} onClick={() => game.buy(g.id)} aria-label={`買${g.name}，${o.price} 金幣`}>
-            {o.featured && <s>{g.price}</s>}🪙{o.price}
-          </button>
-        )}
-      </li>
-    );
-  };
   return (
     <div class="shop-body">
       <p class="hint">🪙 {coins} 金幣。精選商品每天換，打七折。</p>
       <h4>今日精選</h4>
-      <ul class="goods">{featured.map((o) => <Card key={o.good.id} o={o} />)}</ul>
+      <ul class="goods">{featured.map((o) => <Card key={o.good.id} o={o} coins={coins} />)}</ul>
       {ORDER.map((k) => {
         const list = offers.filter((o) => o.good.kind === k && !o.featured);
         if (!list.length) return null;
         return (
           <section key={k}>
             <h4>{k === 'festival' && fest ? `${fest.icon} ${fest.name}限定` : GOOD_KIND_ZH[k]}</h4>
-            <ul class="goods">{list.map((o) => <Card key={o.good.id} o={o} />)}</ul>
+            <ul class="goods">{list.map((o) => <Card key={o.good.id} o={o} coins={coins} />)}</ul>
           </section>
         );
       })}
