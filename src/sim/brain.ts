@@ -19,6 +19,7 @@ import { SPOT } from '../world/spots';
 import { isOpen, pathTo } from '../world/locations';
 import { avoids, stateOf } from './social';
 import { canMake, CROPS, growth, RECIPES } from './items';
+import { FURN_KEYS, isDirty, keyOfSpot } from '../world/furniture';
 
 export interface Agent {
   id: string;
@@ -83,6 +84,17 @@ function personal(self: Agent, a: ActionDef): number {
 
 /** Things waiting at home make their chores more tempting (P8). */
 function chores(doc: LifeDoc, a: ActionDef, w: WorldView): number {
+  // furniture: broken things can't be used, dirty ones are less inviting, mess calls for tidying
+  if (doc.furn) {
+    const k = keyOfSpot(a.at);
+    if (k && doc.furn[k]?.broken) return 0;
+    if (a.id === 'cook' && doc.furn.kitchen?.broken) return 0;
+    if (k && doc.furn[k] && isDirty(doc.furn[k])) return 0.7;
+    if (a.id === 'tidy') {
+      const mess = FURN_KEYS.filter((x) => doc.furn![x] && (doc.furn![x].broken || doc.furn![x].dirt >= 0.8)).length;
+      if (mess) return 1 + mess * 0.45;
+    }
+  }
   if (!doc.stuff) return 1;
   const now = doc.lastTick;
   if (a.id === 'garden') {

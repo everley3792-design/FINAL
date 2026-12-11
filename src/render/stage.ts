@@ -21,6 +21,9 @@ import type { GameClock, Weather } from '../core/clock';
 import type { RenderBudget } from '../core/quality';
 import { gradeAt, lerpColor, type Grade } from './palette';
 import { cloudTex, dotTex, glowTex, rampTex, streakTex } from './textures';
+import { decorate } from './scene';
+import { FURN_KEYS, furn, type FurnKey } from '../world/furniture';
+import type { LifeDoc } from '../sim/life';
 import { buildHouse, buildInterior, buildOutdoor, buildTown, DEFAULT_HOME, houseGeometry, houseScale, type HouseView, type Interior, type Outdoor, type SceneItem, type Town } from './scene';
 import { arrival, isOutdoor, LOC, LOCS, PLACES, type LocId } from '../world/locations';
 import { type HomeState } from '../world/houses';
@@ -53,6 +56,33 @@ export class Stage {
   /** the placed house (outdoors) */
   home: HomeState = { ...DEFAULT_HOME };
   private interiorKind: HomeState['kind'] | null = null;
+  private lampOn = true;
+  private furnDoc: LifeDoc | null = null;
+
+  /** Show furniture state (P8): call when it changes or the interior is rebuilt. */
+  paintFurn(doc: LifeDoc | null = this.furnDoc) {
+    this.furnDoc = doc;
+    if (!doc || !this.interior) return;
+    const l = furn(doc, 'lamp');
+    this.lampOn = l.on && !l.broken;
+    for (const k of FURN_KEYS) (this.interior.parts[k] ?? []).forEach((p, i) => decorate(p, k, furn(doc, k), i > 0));
+  }
+
+  /** Which piece of furniture is under a screen point (house view only). */
+  furnAt(sx: number, sy: number): FurnKey | null {
+    if (this.viewPlace !== 'home' || !this.interior) return null;
+    const p = this.toWorld(sx, sy);
+    let best: FurnKey | null = null, bd = Infinity;
+    for (const k of FURN_KEYS) for (const f of this.interior.parts[k] ?? []) {
+      const b = f.item.getBounds(), r = this.planes.home.root, s = r.scale.x;
+      // bounds are in screen space; compare in world units around the piece
+      const x0 = (b.x - r.x) / s, y0 = (b.y - r.y) / s, x1 = x0 + b.width / s, y1 = y0 + b.height / s;
+      if (p.x < x0 || p.x > x1 || p.y < y0 - 20 || p.y > y1 + 20) continue;
+      const d = Math.hypot(p.x - (x0 + x1) / 2, p.y - y1);
+      if (d < bd) { bd = d; best = k; }
+    }
+    return best;
+  }
   private house?: HouseView;
   private houseObs?: Obstacle;
   private px = 1;
@@ -172,6 +202,7 @@ export class Stage {
     this.interiorKind = this.home.kind;
     this.outdoor = out;
     this.interior = home;
+    this.paintFurn();
 
     const mk = (items: SceneItem[]): Plane => {
       const root = new Container();
@@ -492,6 +523,7 @@ export class Stage {
     plane.items = next.items;
     for (const it of next.items) plane.world.addChild(it);
     this.interior = next;
+    this.paintFurn();
   }
 
   /** Live preview while dragging the house around (no rebuild; just moves/scales). */
@@ -618,7 +650,7 @@ export class Stage {
 
     // lights
     if (this.house) for (const w of this.house.windows) w.alpha = dusk * (this.homeCount > 0 ? 1 : 0.3);
-    this.interior.lampGlow.alpha = 0.15 + dusk * 0.6;
+    this.interior.lampGlow.alpha = this.lampOn ? 0.15 + dusk * 0.6 : 0;
     for (const g of this.interior.windowGlow) g.alpha = (1 - dusk) * 0.22;
     this.interior.nightGlass.alpha = Math.min(1, dusk * 1.3);
 

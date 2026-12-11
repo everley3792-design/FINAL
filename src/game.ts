@@ -14,6 +14,7 @@ import { Actor, clearPath, walkable, type Command } from './world/actor';
 import { SpriteRig, type Rig } from './render/rig';
 import { LegacyCatRig } from './render/catrig';
 import type { Place } from './world/space';
+import { apply as applyFurn, type FurnAct, type FurnKey } from './world/furniture';
 import { SPOT } from './world/spots';
 import type { HomeState } from './world/houses';
 import { attachInput } from './render/input';
@@ -62,6 +63,8 @@ export class Game {
   controlled = signal<string | null>(null);
   /** Open pie menu: which character, anchored at which screen point. */
   menu = signal<{ id: string; x: number; y: number } | null>(null);
+  /** Long-press furniture menu (house view). */
+  furnMenu = signal<{ k: FurnKey; x: number; y: number } | null>(null);
   /** Character whose quick status sheet is open. */
   statusOf = signal<string | null>(null);
   /** Bumped when sim state worth showing changes (≤ 1×/s). UI reads it to re-render. */
@@ -132,6 +135,8 @@ export class Game {
     for (const a of this.stage.actors) this.sim.bind(a);
     this.away.value = this.sim.awaySummary;
     this.sim.onChange = () => { this.lifeVer.value++; };
+    this.sim.onFurn = () => { this.stage.paintFurn(doc.life); this.lifeVer.value++; };
+    this.stage.paintFurn(doc.life);
     this.sim.onScene = (kind, a, b) => { if (this.phase.value === 'play' && !document.hidden) this.theater.request(kind, a, b); };
     this.stage.onTick = (dt) => {
       this.sim.frame(dt);
@@ -252,7 +257,16 @@ export class Game {
         if (Math.random() < 0.15) this.haptic(4);
       },
       onPetEnd: () => {},
+      onGroundLong: (x, y) => {
+        const k = st.furnAt(x, y);
+        if (!k) return false;
+        this.menu.value = null;
+        this.furnMenu.value = { k, x, y };
+        this.haptic(10);
+        return true;
+      },
       onGroundTap: (x, y) => {
+        if (this.furnMenu.value) { this.furnMenu.value = null; return; }
         if (this.menu.value) { this.menu.value = null; return; }
         const a = this.actor(this.controlled.value);
         if (st.hitHouse(x, y)) { this.goInside(true); return; }
@@ -445,6 +459,14 @@ export class Game {
     if (a && this.stage.cam.mode === 'follow' && this.stage.cam.followId === a.rec.id) return; // the camera walks with them
     if (this.stage.cam.mode === 'follow' || this.stage.cam.mode === 'auto') this.stage.setCamMode('free');
     this.stage.setView(place);
+  }
+
+  /** Player uses a furniture option (long-press menu). */
+  furnDo(k: FurnKey, act: FurnAct) {
+    applyFurn(this.sim.doc, k, act);
+    this.stage.paintFurn(this.sim.doc);
+    this.lifeVer.value++;
+    this.save();
   }
 
   readClock(): ClockView {

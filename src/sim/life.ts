@@ -170,6 +170,8 @@ export interface LifeDoc {
   custom?: import('../content/schema').EventDef[];
   /** P8: household bag, collection log (圖鑑) and garden plots */
   stuff?: import('./items').Stuff;
+  /** P8: furniture state (開／關, dirt, broken) by role */
+  furn?: Record<import('../world/furniture').FurnKey, import('../world/furniture').FurnState>;
 }
 
 export const newLifeDoc = (now: number): LifeDoc => ({ lastTick: now, chars: {}, rels: {}, journal: [], proposals: [] });

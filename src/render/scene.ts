@@ -16,6 +16,7 @@ import {
 } from './legacy/oc-art.js';
 import { rasterSvg, resolveColor, viewBoxOf, type Raster } from './svgtex';
 import { glowTex } from './textures';
+import { FURN, type FurnKey } from '../world/furniture';
 import { LAND, OBSTACLES, persp, walkable, X, Y, GRASS_POLY, type Place } from '../world/space';
 import { HOUSE, HOUSE_ANCHOR, HOUSE_K, HOUSES, themed, type HomeState, type HouseKind } from '../world/houses';
 import { roomOf, type RoomLayout, type RoomWall } from '../world/rooms';
@@ -533,7 +534,8 @@ ${[46, 82, 118, 154].map((x) => `<path d="M${x} 98L${x + 2} 176" stroke="#9C7552
 ${[[48, 92], [74, 86], [140, 90], [166, 86], [110, 94]].map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${8 + (i % 3) * 3}" fill="#FFFFFF" opacity=".95"/>`).join('')}
 </svg>`;
 
-export interface Interior { bg: Container; items: SceneItem[]; lampGlow: Sprite; windowGlow: Sprite[]; nightGlass: Graphics }
+export interface FurnPart { item: SceneItem; x: number; y: number; w: number }
+export interface Interior { bg: Container; items: SceneItem[]; lampGlow: Sprite; windowGlow: Sprite[]; nightGlass: Graphics; parts: Partial<Record<FurnKey, FurnPart[]>>; overlay: Container }
 
 /** Point the indoor use-spots at a layout (spots are shared objects the sim reads live). */
 export function applyRoomSpots(layout: RoomLayout) {
@@ -562,8 +564,13 @@ export async function buildInterior(px: number, kind: HouseKind = 'cottage'): Pr
     items.push(it);
     return it;
   };
-  await Promise.all(layout.furniture.map(([f, x, y, wd, flip]) => {
-    switch (f) {
+  const parts: Interior['parts'] = {};
+  const part = async (k: FurnKey | null, p: Promise<SceneItem | SceneItem[]>, x: number, y: number, w: number) => {
+    const r = await p;
+    if (k) for (const item of Array.isArray(r) ? r : [r]) (parts[k] ??= []).push({ item, x, y, w });
+    return r;
+  };
+  await Promise.all(layout.furniture.map(([f, x, y, wd, flip]) => part(FURN[f].key, (() => { switch (f) {
       // the bed sits a little behind its sleepers
       case 'bed': return at(BED, x, y, wd, y - 15, flip);
       case 'table': return at(TABLE, x, y, wd);
@@ -574,8 +581,14 @@ export async function buildInterior(px: number, kind: HouseKind = 'cottage'): Pr
       case 'plant': return at(PLANT, x, y, wd);
       // flat on the floor: under whoever sleeps on it
       case 'cushion': return at(CUSHION, x, y, wd, -100000 + y);
-    }
-  }));
+    } })(), x, y, wd)));
+  // state overlays (dishes, pots, warning badges…) live in one depth-sorted container
+  const overlay = new Container() as SceneItem;
+  const kit = layout.spots.kitchen?.[0] ?? { x: 700, y: 1195 };
+  overlay.position.set(kit.x + 40, kit.y - 40);
+  overlay.zIndex = kit.y - 40;
+  items.push(overlay);
+  parts.kitchen = [{ item: overlay, x: kit.x, y: kit.y, w: 176 }];
   for (const o of layout.obstacles) OBSTACLES.push({ ...o, place: 'home' });
   applyRoomSpots(layout);
 
@@ -611,7 +624,7 @@ export async function buildInterior(px: number, kind: HouseKind = 'cottage'): Pr
   }
   nightGlass.alpha = 0;
   bg.addChildAt(nightGlass, 1);
-  return { bg, items, lampGlow, windowGlow, nightGlass };
+  return { bg, items, lampGlow, windowGlow, nightGlass, parts, overlay };
 }
 
 export { walkable };
@@ -679,4 +692,51 @@ export async function buildTown(id: LocId, px: number): Promise<Town> {
     items.push(...await Promise.all(LINKS.filter((l) => l.from === id && LOC.get(l.to)!.outdoor).map((l) => signpost(l, id, px))));
   }
   return { far, ground, items };
+}
+
+// ---------------------------------------------------------------- furniture state (P8)
+
+/** Draw a piece's state on it: tint, droop, dishes, pots, shelf doors, a warning badge. */
+export function decorate(p: FurnPart, k: FurnKey, st: { on: boolean; dirt: number; broken: boolean }, tintOnly = false) {
+  const it = p.item;
+  const old = it.getChildByLabel('state');
+  if (old) old.destroy({ children: true });
+  const dirty = st.dirt >= 1, thirsty = k === 'plant' && st.dirt >= 1;
+  const flipX = it.scale.x < 0 ? -1 : 1;
+  it.tint = st.broken ? 0x9c9c9c : k === 'lamp' && !st.on ? 0x8a8a8a : thirsty ? 0xcdb877 : dirty && k !== 'kitchen' ? 0xdccfb6 : 0xffffff;
+  if (k === 'plant') it.scale.y = thirsty ? 0.86 : 1;
+  if (tintOnly) return; // second sprite of a two-part piece (tub front): no second badge
+  const b = k === 'kitchen' ? { x: -60, y: -60, width: 120, height: 60 } : it.getLocalBounds();
+  const g = new Container();
+  g.label = 'state';
+  const art = new Graphics();
+  g.addChild(art);
+  if (k === 'table' && dirty) {
+    for (const dx of [-0.22, 0.02, 0.24]) {
+      const cx = b.x + b.width * (0.5 + dx), cy = b.y + b.height * 0.16;
+      art.ellipse(cx, cy, b.width * 0.08, b.width * 0.03).fill(0xfbf7ee).stroke({ color: 0xc9bca2, width: 2 });
+      art.circle(cx + 4, cy, b.width * 0.018).fill({ color: 0x9c6b3e, alpha: 0.7 });
+    }
+  }
+  if (k === 'kitchen' && dirty) {
+    art.ellipse(-26, -6, 30, 10).fill(0x7d8790).ellipse(-26, -14, 30, 10).fill(0x9aa4ad);
+    art.ellipse(20, -4, 24, 8).fill(0x6d5b4b).ellipse(16, -16, 20, 7).fill(0xb8c0c6);
+    art.circle(30, -30, 4).fill({ color: 0xffffff, alpha: 0.5 }).circle(36, -42, 6).fill({ color: 0xffffff, alpha: 0.35 });
+  }
+  if ((k === 'tub' || k === 'bed') && dirty) {
+    for (let i = 0; i < 6; i++) art.circle(b.x + b.width * (0.2 + (i * 0.137) % 0.6), b.y + b.height * (0.35 + ((i * 0.29) % 0.4)), 5 + (i % 3) * 2).fill({ color: 0x8a6a46, alpha: 0.28 });
+  }
+  if (k === 'shelf' && !st.on) {
+    const x0 = b.x + b.width * 0.08, w = b.width * 0.84, y0 = b.y + b.height * 0.06, h = b.height * 0.8;
+    art.roundRect(x0, y0, w / 2 - 2, h, 6).fill(0xa47a52).roundRect(x0 + w / 2 + 2, y0, w / 2 - 2, h, 6).fill(0xa47a52);
+    art.circle(x0 + w / 2 - 10, y0 + h / 2, 4).fill(0xe8c66a).circle(x0 + w / 2 + 10, y0 + h / 2, 4).fill(0xe8c66a);
+  }
+  if (st.broken) {
+    const t = new Text({ text: '⚠', style: { fontSize: 34, fill: 0xe0a030, fontWeight: '900' }, resolution: 2 });
+    t.anchor.set(0.5, 1);
+    t.scale.x = flipX;
+    t.position.set(b.x + b.width / 2, b.y - 4);
+    g.addChild(t);
+  }
+  it.addChild(g);
 }

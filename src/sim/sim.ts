@@ -25,6 +25,7 @@ import type { SceneKind } from '../content/theater';
 import { EventBook } from '../content/index';
 import type { EventDef } from '../content/schema';
 import { tryEvent, type EventCtx } from './events';
+import { age, defOf, furn, isDirty, keyOfSpot, tidyUp, wear } from '../world/furniture';
 import { cook, CROP, eatDish, gain, ITEM, rainOn, roll, tend } from './items';
 
 const TICK = 0.1; // seconds of real time per sim step
@@ -56,6 +57,9 @@ export class Sim {
   onScene?: (kind: SceneKind, a: string, b: string) => void;
   /** characters a scene is directing: the sim keeps its hands off them */
   private held = new Set<string>();
+  private agedAt = 0;
+  /** furniture state changed (stage redraws it) */
+  onFurn?: () => void;
   /** every event the island knows (built-in + the player's own) */
   events = new EventBook();
   /** an event just happened live (UI may react) */
@@ -217,6 +221,8 @@ export class Sim {
     this.runPlans(now);
     this.keepApart(now);
     this.liveEvents(now);
+    if (this.agedAt) age(this.doc, Math.max(0, now - this.agedAt) / HOUR);
+    this.agedAt = now;
     const wx = this.clock.weather();
     if (wx === 'rain' || wx === 'storm') rainOn(this.doc, now); // rain waters the garden
     for (const a of this.actors()) {
@@ -506,7 +512,17 @@ export class Sim {
     if (frac <= 0) return;
 
     const argue = run.outcome === 'argue';
-    for (const [n, g] of Object.entries(def.gain) as [Need, number][]) c.needs[n] = clamp(c.needs[n] + g * frac * (argue && n === 'social' ? -0.5 : 1));
+    // furniture: a dirty piece gives less; using it wears it (P8)
+    const fk = keyOfSpot(def.at);
+    const fmul = fk && isDirty(furn(this.doc, fk)) ? defOf(fk).dirtyMul ?? 1 : 1;
+    for (const [n, g] of Object.entries(def.gain) as [Need, number][]) c.needs[n] = clamp(c.needs[n] + g * frac * (g > 0 ? fmul : 1) * (argue && n === 'social' ? -0.5 : 1));
+    const worn = fk && a.place === 'home' && frac >= 0.6 ? wear(this.doc, fk, c.pers.traits, Math.random) : null;
+    if (worn && fk) {
+      const d = defOf(fk);
+      a.say(worn === 'broken' ? `欸？${d.brokenName}……` : `${d.dirtyName}…`, 2.6);
+      if (worn === 'broken') this.journal({ t: now, who: [a.rec.id], text: `${a.rec.name}發現${d.name}壞了：${d.brokenName}。`, sfx: worn === 'broken' ? '喀嚓' : undefined });
+      this.onFurn?.();
+    }
     for (const t of def.tags) c.counters[t] = (c.counters[t] ?? 0) + 1;
     c.counters['a:' + def.id] = (c.counters['a:' + def.id] ?? 0) + 1;
     if (this.world().night) c.counters.night = (c.counters.night ?? 0) + 1;
@@ -684,6 +700,7 @@ export class Sim {
    */
   catchUp(hours: number, quiet = false) {
     const H = Math.min(48, hours);
+    age(this.doc, H);
     const steps = Math.ceil(H);
     const end = this.clock.now();
     const startHour = (this.clock.hour() - H + 48) % 24;
@@ -785,6 +802,13 @@ export class Sim {
    * Returns the journal line when there is one worth telling.
    */
   things(id: string, name: string, c: CharLife, def: ActionDef, now: number, w: WorldView, rand: () => number): { text: string; icon?: string; star?: boolean } | null {
+    if (def.id === 'tidy') {
+      const r = tidyUp(this.doc, c.pers.traits, rand);
+      if (!r) return null;
+      this.onFurn?.();
+      const nm = defOf(r.k).name;
+      return { text: r.act === 'fix' ? `${name}拿出工具箱，把${nm}修好了。` : r.act === 'water' ? `${name}幫${nm}澆了水，葉子慢慢抬起頭來。` : `${name}把${nm}打掃得亮晶晶的。`, icon: r.act === 'fix' ? '🔧' : r.act === 'water' ? '💧' : '✨' };
+    }
     if (def.id === 'garden') {
       const r = tend(this.doc, id, now, w, rand);
       const crop = r.crop ? ITEM.get(r.crop)! : undefined;

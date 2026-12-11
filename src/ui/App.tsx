@@ -12,6 +12,7 @@ import { Creator } from './onboard/Creator';
 import { HomeEditor } from './onboard/HomeEditor';
 import { recordFromDraft } from '../sim/create';
 import { WorldPanel } from './World';
+import { FurnMenu } from './FurnMenu';
 import { PalsPanel, StatusPanel, swatch } from './Pals';
 import { native } from '../bridge/native';
 
@@ -118,6 +119,7 @@ export function App() {
       {tab === 'home' && <CamBar />}
       {tab === 'home' && !statusId && <Guide />}
       <PieMenu />
+      <FurnMenu />
       <Sheet open={!!statusId} title="夥伴狀態" onClose={() => (game.statusOf.value = null)}>
         {statusId && <StatusPanel id={statusId} />}
       </Sheet>

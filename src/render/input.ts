@@ -7,6 +7,7 @@
  *  - drag anywhere else             → camera pan
  *  - two fingers                    → pinch zoom (+ pan)
  *  - tap on the ground              → onGroundTap
+ *  - long-press on the ground       → onGroundLong (furniture)
  *
  * A stroke becomes "pet" when vertical travel dominates and reverses at least
  * once, or exceeds 36px while mostly vertical; horizontal drags starting on a
@@ -18,6 +19,8 @@ export interface InputHooks {
   onPet(id: string, dy: number): void;
   onPetEnd(id: string): void;
   onGroundTap(sx: number, sy: number): void;
+  /** long-press on the ground (not on a character): furniture menu */
+  onGroundLong?(sx: number, sy: number): boolean;
   pan(dx: number, dy: number): void;
   zoom(factor: number, cx: number, cy: number): void;
   onAnyPointer(): void;
@@ -27,7 +30,7 @@ interface P { id: number; x: number; y: number; x0: number; y0: number; t0: numb
 
 export function attachInput(el: HTMLElement, h: InputHooks) {
   const pts = new Map<number, P>();
-  let mode: 'none' | 'actor' | 'pet' | 'pan' | 'pinch' = 'none';
+  let mode: 'none' | 'actor' | 'pet' | 'pan' | 'pinch' | 'held' = 'none';
   let actor: string | null = null;
   let travelY = 0, travelX = 0, lastDir = 0, reversals = 0;
   let pinchD = 0;
@@ -50,6 +53,10 @@ export function attachInput(el: HTMLElement, h: InputHooks) {
     if (pts.size > 2) return;
     actor = h.pickActor(e.clientX, e.clientY);
     mode = actor ? 'actor' : 'none';
+    if (!actor && h.onGroundLong) {
+      const x = e.clientX, y = e.clientY;
+      longT = setTimeout(() => { if (mode === 'none' && pts.size === 1 && h.onGroundLong!(x, y)) mode = 'held'; }, 520);
+    }
     if (actor) {
       const id = actor;
       longT = setTimeout(() => {
@@ -88,7 +95,7 @@ export function attachInput(el: HTMLElement, h: InputHooks) {
       else return;
     }
     if (mode === 'pet' && actor) { h.onPet(actor, dy); return; }
-    if (mode === 'none' && totX + totY > 8) mode = 'pan';
+    if (mode === 'none' && totX + totY > 8) { clearTimeout(longT); mode = 'pan'; }
     if (mode === 'pan') h.pan(dx, dy);
   });
 
