@@ -123,8 +123,15 @@ for (const l of LINKS) (NEXT[l.from] ??= []).push(l.to);
 NEXT.out = [...(NEXT.out ?? []), 'home'];
 NEXT.home = ['out'];
 
-/** Shortest list of places from `from` to `to` (excluding `from`). */
+const PATHS = new Map<string, Place[]>();
+/** Shortest list of places from `from` to `to` (excluding `from`); the graph is fixed, so cached. */
 export function pathTo(from: Place, to: Place): Place[] {
+  const key = from + '>' + to;
+  let p = PATHS.get(key);
+  if (!p) PATHS.set(key, (p = bfs(from, to)));
+  return p;
+}
+function bfs(from: Place, to: Place): Place[] {
   if (from === to) return [];
   const prev = new Map<Place, Place>([[from, from]]);
   const q: Place[] = [from];

@@ -126,13 +126,20 @@ function context(self: Agent, a: ActionDef, w: WorldView): number {
   return m;
 }
 
+const TRIP = new Map<string, number>();
+function tripCost(from: Place, to: Place) {
+  const town = pathTo(from, to).filter((p) => p !== 'home' && p !== 'out').length;
+  const v = 0.81 * Math.pow(0.7, town);
+  TRIP.set(from + '>' + to, v);
+  return v;
+}
+
 function distanceFactor(self: Agent, x: number, y: number, place: Place) {
   if (place === self.place) return 1 - 0.35 * Math.min(1, Math.hypot(self.x - x, self.y - y) / 900);
   // going through the door counts as a walk of its own; every street of town
   // beyond that makes a trip less tempting, so characters mostly do what is
   // around them and set off now and then
-  const town = pathTo(self.place, place).filter((p) => p !== 'home' && p !== 'out').length;
-  return 0.81 * Math.pow(0.7, town);
+  return TRIP.get(self.place + '>' + place) ?? tripCost(self.place, place);
 }
 
 export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDoc, recent: string[], rand = Math.random): Choice[] {
