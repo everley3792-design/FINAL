@@ -9,7 +9,7 @@ import { Actor, clearPath, randomSpot, walkable } from '../world/actor';
 import { SPOT } from '../world/spots';
 import { ACTION, indoor, narrate, placeOf, type ActionDef, type WorldView } from './actions';
 import type { Place } from '../world/space';
-import { isOpen, isOutdoor, linkOf, NEXT, pathTo } from '../world/locations';
+import { isOpen, isOutdoor, linkOf, LOC_IDS as TOWN_PLACES, NEXT, pathTo } from '../world/locations';
 import { inBedTime, pick, prefsFromLikes, scoreAll, sleepWindow, type Agent, type Choice } from './brain';
 import {
   addMoodlet, clamp, dailyHealth, emotion, fadeMemories, growthCheck, newCharLife, NEEDS, pruneMoodlets, rel, remember, tickNeeds,
@@ -694,7 +694,14 @@ export class Sim {
       if (nights.includes(s)) dailySocial(ctx, ids);
       const w: WorldView = { hour, weather: 'clear', season: this.clock.season(), night: hour < 5.5 || hour >= 19.5 };
       const busy = new Set<string>();
-      const where = new Map(ids.map((x) => [x, this.rand() < (hour >= 7 && hour < 19 ? 0.65 : 0.25) ? 'out' as const : 'home' as const]));
+      // where each one was this step: mostly home or the island, sometimes out in town (if it's open)
+      const spot = (): Place => {
+        const r = this.rand();
+        if (r >= (hour >= 7 && hour < 19 ? 0.65 : 0.25)) return 'home';
+        if (r < 0.2 && hour >= 8 && hour < 21) { const t = TOWN_PLACES.filter((p) => isOpen(p, hour)); return t[Math.floor(this.rand() * t.length)]; }
+        return 'out';
+      };
+      const where = new Map(ids.map((x) => [x, spot()]));
       const evCtx = this.eventCtx({ at, hour, note, placeOf: (x) => where.get(x) ?? 'out', free: (x) => !busy.has(x) && !!this.doc.chars[x] && !inBedTime(hour, this.doc.chars[x].pers.traits) });
       // plans that came due while away: whoever was awake showed up
       for (const plan of duePlans(this.doc, at)) {

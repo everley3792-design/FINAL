@@ -9,8 +9,8 @@ import { addMoodlet, clamp, emotion, NEEDS, relKey, remember, type CharLife, typ
 import { relOf, stateOf } from './social';
 import { isOutdoor, type Place } from '../world/locations';
 
-/** `when.place`: 'out' = anywhere outdoors, 'home' = in the house, or a place id. */
-export const placeMatches = (want: string[], p: Place) => want.includes(p) || (want.includes('out') && isOutdoor(p));
+/** `when.place`: a place id ('out' = the island, 'home' = the house, 'plaza'…), or 'outdoors' = anywhere outside. */
+export const placeMatches = (want: string[], p: Place) => want.includes(p) || (want.includes('outdoors') && isOutdoor(p));
 
 export interface EventState {
   /** `${char}|${event}` → last game time it happened */

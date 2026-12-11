@@ -56,6 +56,18 @@ for (let i = 0; i < 160 && back !== 'home'; i++) {
 check('and can find the way back home', back === 'home', back);
 await G((id) => { const g = window.OCS; g.sim.held.delete(id); g.stage.actors.find((x) => x.rec.id === id).speedMul = 1; }, id);
 
+// ---- a town interaction: asked for cake, they walk to the café and eat it there
+const asked = await G((id) => { const g = window.OCS; g.setHour(14); const a = g.stage.actors.find((x) => x.rec.id === id); a.speedMul = 5; return g.sim.doAction(id, 'cf_cake'); }, id);
+let doing = null;
+for (let i = 0; i < 160; i++) {
+  await page.waitForTimeout(250);
+  doing = await G((id) => { const g = window.OCS, a = g.stage.actors.find((x) => x.rec.id === id), l = g.sim.life(id); return { p: a.place, act: l.act?.id, ph: l.act?.phase, body: a.body }; }, id);
+  if (doing.p === 'cafe' && doing.body === 'eat') break;
+}
+check('a café interaction walks there and happens (挑一塊蛋糕)', asked && doing.p === 'cafe' && doing.body === 'eat', JSON.stringify(doing));
+await page.screenshot({ path: path.join(out, 'p8-cake.png') });
+await G((id) => { const g = window.OCS; g.stage.actors.find((x) => x.rec.id === id).speedMul = 1; g.setHour(11); }, id);
+
 // ---- world sheet
 await page.click('button.nav-btn:has-text("世界")');
 await page.waitForSelector('.world-row');

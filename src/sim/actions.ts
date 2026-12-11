@@ -9,6 +9,7 @@ import type { Body, Face } from '../render/rig';
 import { SPOT, type SpotId } from '../world/spots';
 import type { Place } from '../world/space';
 import { isOutdoor } from '../world/locations';
+import { TOWN_ACTS } from './townacts';
 import type { Need } from './life';
 
 export interface WorldView {
@@ -42,6 +43,8 @@ export interface ActionDef {
   sfx?: string[];
   /** memory importance when it becomes a memory */
   importance?: number;
+  /** only offered while standing in this place (town 'wander' / 'partner' actions) */
+  only?: Place;
 }
 
 const dry = (w: WorldView) => w.weather !== 'rain' && w.weather !== 'storm' && w.weather !== 'snow';
@@ -58,7 +61,7 @@ export const ACTIONS: ActionDef[] = [
   // ---- rest
   { id: 'sleep_home', label: '回家睡覺', at: 'bed', body: 'sleep', secs: [60, 60], gain: { energy: 1, comfort: 0.2 }, tags: ['rest', 'home'],
     untilHour: (wake) => wake, narr: ['{a}回家睡覺了，晚安。', '{a}打著哈欠鑽進被窩。'], sfx: ['呼——', '咕……'] },
-  { id: 'nap', label: '打個盹', at: 'wander', body: 'sleep', secs: [25, 45], gain: { energy: 0.35, comfort: 0.1 }, tags: ['rest'], when: (w) => dry(w) && !w.night,
+  { id: 'nap', only: 'out', label: '打個盹', at: 'wander', body: 'sleep', secs: [25, 45], gain: { energy: 0.35, comfort: 0.1 }, tags: ['rest'], when: (w) => dry(w) && !w.night,
     narr: ['{a}在草地上睡著了，肚子一起一伏。', '{a}找了個曬得到太陽的地方打盹。'], sfx: ['呼嚕', 'zzZ'] },
   { id: 'bench', label: '坐長椅', at: 'bench', body: 'sit', secs: [14, 26], gain: { comfort: 0.4, energy: 0.12 }, tags: ['rest'],
     emotes: ['🍃', '☁️'], narr: ['{a}坐在長椅上晃著腳。', '{a}在長椅上休息，什麼也不想。'] },
@@ -89,11 +92,11 @@ export const ACTIONS: ActionDef[] = [
   { id: 'stargaze', label: '看星星', at: 'lookout', body: 'gaze', secs: [20, 34], gain: { fun: 0.3, curiosity: 0.2, solitude: 0.2 }, tags: ['stars', 'gaze', 'night', 'solo'],
     when: (w) => w.night && (w.weather === 'clear' || w.weather === 'wind'), emotes: ['⭐', '🌙', '✨'],
     narr: ['{a}在望遠鏡前數星星，數到一半忘了數到哪。', '{a}看到一顆流星，趕快許了願。'], importance: 0.3 },
-  { id: 'explore', label: '到處探險', at: 'wander', body: 'busy', secs: [6, 10], gain: { curiosity: 0.4, fun: 0.1, energy: -0.05 }, tags: ['explore', 'nature'],
+  { id: 'explore', only: 'out', label: '到處探險', at: 'wander', body: 'busy', secs: [6, 10], gain: { curiosity: 0.4, fun: 0.1, energy: -0.05 }, tags: ['explore', 'nature'],
     emotes: ['❓', '👀', '🐞'], narr: ['{a}在島上的角落發現了一顆亮晶晶的石頭。', '{a}追著一隻蝴蝶跑了半個島。', '{a}趴在地上觀察螞蟻搬家。'] },
-  { id: 'rain_play', label: '踩水窪', at: 'wander', body: 'hop', secs: [6, 9], gain: { fun: 0.45, hygiene: -0.2 }, tags: ['rain', 'play'], when: (w) => w.weather === 'rain',
+  { id: 'rain_play', only: 'out', label: '踩水窪', at: 'wander', body: 'hop', secs: [6, 9], gain: { fun: 0.45, hygiene: -0.2 }, tags: ['rain', 'play'], when: (w) => w.weather === 'rain',
     emotes: ['☔', '💦'], narr: ['{a}在雨裡踩水窪，一點都不想躲雨。'], sfx: ['啪嗒！', '噗啾'] },
-  { id: 'snow_play', label: '玩雪', at: 'wander', body: 'busy', secs: [10, 16], gain: { fun: 0.4, comfort: -0.1 }, tags: ['play'], when: (w) => w.weather === 'snow',
+  { id: 'snow_play', only: 'out', label: '玩雪', at: 'wander', body: 'busy', secs: [10, 16], gain: { fun: 0.4, comfort: -0.1 }, tags: ['play'], when: (w) => w.weather === 'snow',
     emotes: ['⛄', '❄️'], narr: ['{a}堆了一個歪歪的小雪人。'], sfx: ['沙沙'] },
   { id: 'stretch', label: '做伸展', at: 'here', body: 'hop', secs: [4, 6], gain: { comfort: 0.15, energy: 0.05 }, tags: ['exercise'], when: (w) => w.hour >= 5 && w.hour < 11,
     emotes: ['💪', '☀️'], narr: ['{a}在晨光裡做伸展操。'] },
@@ -114,6 +117,8 @@ export const ACTIONS: ActionDef[] = [
   { id: 'makeup', label: '和好', at: 'partner', body: 'idle', secs: [8, 12], gain: { social: 0.3, comfort: 0.2 }, tags: ['care', 'social'], social: 'makeup',
     emotes: ['🙏', '🤝', '💦'], narr: ['{a}鼓起勇氣去跟{b}道歉，兩個人和好了。'], importance: 0.7 },
 ];
+
+ACTIONS.push(...TOWN_ACTS);
 
 export const ACTION = new Map(ACTIONS.map((a) => [a.id, a]));
 

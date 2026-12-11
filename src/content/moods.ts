@@ -14,21 +14,21 @@ const M = (id: string, text: string, emo: Emotion, v: number, hours: number, whe
 
 export const MOODS: EventDef[] = [
   // weather & seasons
-  M('sunny_day', '天氣好好，心情也跟著晴朗', 'happy', 0.1, 5, { weather: ['clear'], hours: [8, 17], place: ['out'] }),
+  M('sunny_day', '天氣好好，心情也跟著晴朗', 'happy', 0.1, 5, { weather: ['clear'], hours: [8, 17], place: ['outdoors'] }),
   M('rain_cozy', '下雨天窩在家裡好舒服', 'content', 0.12, 4, { weather: ['rain'], place: ['home'] }),
   M('rain_gloom', '一直下雨，有點悶', 'bored', -0.08, 4, { weather: ['rain', 'storm'], notTraits: ['rainlover'] }),
   M('rain_love', '最喜歡雨的味道了', 'happy', 0.15, 5, { weather: ['rain'], traits: ['rainlover'] }),
   M('storm_scared', '雷聲好大，心臟跳好快', 'scared', -0.15, 2, { weather: ['storm'], traits: ['timid', 'fragile', 'shy'] }),
   M('storm_thrill', '暴風雨好刺激！', 'excited', 0.08, 2, { weather: ['storm'], traits: ['hasty', 'showoff', 'curious'], notTraits: ['timid'] }),
-  M('wind_wild', '風好大，耳朵一直被吹翻', 'grumpy', -0.04, 2, { weather: ['wind'], place: ['out'] }),
+  M('wind_wild', '風好大，耳朵一直被吹翻', 'grumpy', -0.04, 2, { weather: ['wind'], place: ['outdoors'] }),
   M('fog_mystery', '霧濛濛的，好像在童話裡', 'inspired', 0.08, 3, { weather: ['fog'], traits: ['dreamer', 'curious'] }),
   M('snow_joy', '下雪了！', 'excited', 0.15, 6, { weather: ['snow'] }),
-  M('snow_cold', '好冷好冷', 'tired', -0.06, 3, { weather: ['snow'], place: ['out'], traits: ['fragile', 'homebody', 'couch'] }),
-  M('spring_air', '春天的空氣甜甜的', 'happy', 0.08, 6, { season: ['spring'], place: ['out'] }, 48),
-  M('summer_lazy', '熱到只想躺著', 'tired', -0.05, 4, { season: ['summer'], hours: [12, 16], place: ['out'] }),
+  M('snow_cold', '好冷好冷', 'tired', -0.06, 3, { weather: ['snow'], place: ['outdoors'], traits: ['fragile', 'homebody', 'couch'] }),
+  M('spring_air', '春天的空氣甜甜的', 'happy', 0.08, 6, { season: ['spring'], place: ['outdoors'] }, 48),
+  M('summer_lazy', '熱到只想躺著', 'tired', -0.05, 4, { season: ['summer'], hours: [12, 16], place: ['outdoors'] }),
   M('autumn_wistful', '秋天的風讓人有點想念什麼', 'content', 0.04, 6, { season: ['autumn'], traits: ['dreamer', 'gentle', 'sulky'] }, 48),
   M('winter_warm', '冬天的被窩是全世界最好的地方', 'content', 0.12, 6, { season: ['winter'], place: ['home'], hours: [20, 9] }),
-  M('stars_out', '滿天星星，好想一直看', 'inspired', 0.12, 4, { weather: ['clear'], hours: [20, 3], place: ['out'], traits: ['stargazer', 'dreamer'] }),
+  M('stars_out', '滿天星星，好想一直看', 'inspired', 0.12, 4, { weather: ['clear'], hours: [20, 3], place: ['outdoors'], traits: ['stargazer', 'dreamer'] }),
   // time of day & body clock
   M('early_bird', '早起的感覺真好', 'content', 0.1, 5, { hours: [5, 8], traits: ['earlybird'] }),
   M('morning_grump', '早上……不要跟我說話', 'grumpy', -0.08, 3, { hours: [6, 10], traits: ['nightowl', 'sleepy'] }),

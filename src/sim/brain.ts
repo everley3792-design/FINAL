@@ -16,7 +16,7 @@ import type { Place } from '../world/space';
 import { emotion, rel, urgency, type CharLife, type LifeDoc, type Need } from './life';
 import { TRAIT } from './personality';
 import { SPOT } from '../world/spots';
-import { hops } from '../world/locations';
+import { isOpen, pathTo } from '../world/locations';
 import { avoids, stateOf } from './social';
 
 export interface Agent {
@@ -99,9 +99,12 @@ function context(self: Agent, a: ActionDef, w: WorldView): number {
 }
 
 function distanceFactor(self: Agent, x: number, y: number, place: Place) {
-  // going through the door counts as a walk of its own
-  const d = place === self.place ? Math.hypot(self.x - x, self.y - y) : 500 * hops(self.place, place);
-  return 1 - 0.35 * Math.min(1, d / 900);
+  if (place === self.place) return 1 - 0.35 * Math.min(1, Math.hypot(self.x - x, self.y - y) / 900);
+  // going through the door counts as a walk of its own; every street of town
+  // beyond that makes a trip less tempting, so characters mostly do what is
+  // around them and set off now and then
+  const town = pathTo(self.place, place).filter((p) => p !== 'home' && p !== 'out').length;
+  return 0.81 * Math.pow(0.7, town);
 }
 
 export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDoc, recent: string[], rand = Math.random): Choice[] {
@@ -109,6 +112,9 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
   const c = self.life;
   for (const a of ACTIONS) {
     if (a.when && !a.when(w)) continue;
+    if (a.only && a.only !== self.place) continue;
+    const spot = a.at !== 'wander' && a.at !== 'here' && a.at !== 'partner' ? SPOT.get(a.at) : null;
+    if (spot && !isOpen(spot.place, w.hour)) continue;
     let base = needValue(c, a);
     if (a.id === 'sleep_home' && inBedTime(w.hour, c.pers.traits)) base = 2.5 + urgency(c.needs.energy) * 4;
     if (base <= 0) continue;

@@ -117,7 +117,7 @@ describe('conditions really gate', () => {
       };
       if (w.hours && !(w.hours[0] === 0 && w.hours[1] === 24)) probe((c) => (c.hour = (w.hours![1] + 0.5) % 24 === w.hours![0] ? 99 : (w.hours![1] + 0.5) % 24));
       if (w.weather && !w.weather.includes('fog')) probe((c) => (c.weather = 'fog'));
-      if (w.place?.length === 1) probe((c) => (c.placeOf = () => (w.place![0] === 'out' ? 'home' : 'out')));
+      if (w.place?.length === 1) probe((c) => (c.placeOf = () => (w.place![0] === 'home' ? 'out' : 'home')));
       if (w.traits) probe((_c, d) => (d.chars.a.pers.traits = []));
       if (w.rel && !w.rel.includes('cut')) probe((_c, d) => (d.rels[relKey('a', 'b')].state = 'cut'));
       if (w.prereq) probe((_c, d) => (evState(d).last = {}));
