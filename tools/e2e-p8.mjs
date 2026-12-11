@@ -119,9 +119,13 @@ await page.mouse.up();
 await page.waitForSelector('.furn-menu', { timeout: 2000 }).catch(() => {});
 const menu = await page.$eval('.furn-menu', (e) => e.textContent).catch(() => '');
 check('long-press on the table opens its menu with its state', /餐桌/.test(menu) && /碗盤/.test(menu), menu);
-await page.click('.furn-menu button[data-act="clean"]').catch(() => {});
+// hold everyone for this one: someone finishing dinner at the table would dirty it again mid-check
+await G(() => { const g = window.OCS; for (const a of g.stage.actors) g.sim.held.add(a.rec.id); });
+const clicked = await page.click('.furn-menu button[data-act="clean"]', { timeout: 4000 }).then(() => true).catch((e) => String(e).split('\n')[0]);
 await page.waitForTimeout(300);
-check('打掃 from the menu cleans it', await G(() => window.OCS.sim.doc.furn.table.dirt === 0));
+const tableDirt = await G(() => window.OCS.sim.doc.furn.table.dirt);
+await G(() => { const g = window.OCS; for (const a of g.stage.actors) g.sim.held.delete(a.rec.id); });
+check('打掃 from the menu cleans it', clicked === true && tableDirt === 0, JSON.stringify({ clicked, tableDirt }));
 await page.screenshot({ path: path.join(out, 'p8-furniture-menu.png') });
 await G((id) => { const g = window.OCS; g.stage.actors.find((x) => x.rec.id === id).speedMul = 5; g.sim.doAction(id, 'tidy'); }, id);
 await waitDone(id, 'tidy', 320);
