@@ -14,6 +14,7 @@ import { checkPack, type EventDef } from '../src/content/schema';
 import { eligible, evState, fire, tryEvent, type EventCtx } from '../src/sim/events';
 import { derivePersonality } from '../src/sim/personality';
 import { emotion, newCharLife, newLifeDoc, NEEDS, relKey, type JournalEntry, type LifeDoc } from '../src/sim/life';
+import type { Place } from '../src/world/locations';
 
 const HOUR = 3_600_000;
 const NOW = 400 * HOUR;
@@ -43,7 +44,7 @@ function stageFor(ev: EventDef) {
   const ctx: EventCtx = {
     doc, now: NOW, hour: w.hours ? w.hours[0] : 12, weather: w.weather?.[0] ?? 'clear', season: w.season?.[0] ?? 'spring',
     rand: () => 0.01, name: (id) => (id === 'a' ? '阿布' : '小橘'), journal: (e) => log.push(e),
-    placeOf: () => w.place?.[0] ?? 'out', free: () => true,
+    placeOf: () => (w.place?.[0] ?? 'out') as Place, free: () => true,
   };
   return { doc, ctx, log, b: ev.cast === 2 ? 'b' : undefined };
 }

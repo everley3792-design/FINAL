@@ -16,6 +16,7 @@ import type { Place } from '../world/space';
 import { emotion, rel, urgency, type CharLife, type LifeDoc, type Need } from './life';
 import { TRAIT } from './personality';
 import { SPOT } from '../world/spots';
+import { hops } from '../world/locations';
 import { avoids, stateOf } from './social';
 
 export interface Agent {
@@ -99,7 +100,7 @@ function context(self: Agent, a: ActionDef, w: WorldView): number {
 
 function distanceFactor(self: Agent, x: number, y: number, place: Place) {
   // going through the door counts as a walk of its own
-  const d = place === self.place ? Math.hypot(self.x - x, self.y - y) : 500;
+  const d = place === self.place ? Math.hypot(self.x - x, self.y - y) : 500 * hops(self.place, place);
   return 1 - 0.35 * Math.min(1, d / 900);
 }
 

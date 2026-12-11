@@ -6,10 +6,11 @@
  * Coordinates are world units (see world/space.ts).
  */
 import { X, Y, type Place } from './space';
+import { LINKS, LOC_IDS } from './locations';
+import { TOWN } from './townspots';
 
-export type SpotId =
-  | 'door' | 'bench' | 'flowerbed' | 'pond' | 'lookout' | 'picnic' | 'fruit' | 'campfire' | 'well'
-  | 'idoor' | 'bed' | 'table' | 'tub' | 'shelf' | 'kitchen';
+/** island & house spots by name; town spots are `place.name` (see townspots.ts) */
+export type SpotId = string;
 
 export interface Spot {
   id: SpotId;
@@ -37,6 +38,10 @@ export const SPOTS: Spot[] = [
   { id: 'kitchen', name: '廚房', place: 'home', use: [{ x: 700, y: 1195, face: 1 }] },
   { id: 'tub', name: '浴缸', place: 'home', use: [{ x: 770, y: 1612, face: -1 }] },
   { id: 'shelf', name: '書架', place: 'home', use: [{ x: 230, y: 1430, face: -1 }] },
+  // ---- the town
+  ...LOC_IDS.flatMap((p) => TOWN[p].spots.map((s) => ({ ...s, place: p as Place, use: s.use.map((x) => ({ ...x })) }))),
 ];
+/** gates as walk targets (not smart objects) */
+export const GATES = LINKS;
 
 export const SPOT = new Map(SPOTS.map((s) => [s.id, s]));

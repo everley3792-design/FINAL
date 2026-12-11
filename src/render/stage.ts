@@ -21,7 +21,8 @@ import type { GameClock, Weather } from '../core/clock';
 import type { RenderBudget } from '../core/quality';
 import { gradeAt, lerpColor, type Grade } from './palette';
 import { cloudTex, dotTex, glowTex, rampTex, streakTex } from './textures';
-import { buildHouse, buildInterior, buildOutdoor, DEFAULT_HOME, houseGeometry, houseScale, type HouseView, type Interior, type Outdoor, type SceneItem } from './scene';
+import { buildHouse, buildInterior, buildOutdoor, buildTown, DEFAULT_HOME, houseGeometry, houseScale, type HouseView, type Interior, type Outdoor, type SceneItem, type Town } from './scene';
+import { arrival, isOutdoor, LOC, LOCS, PLACES, type LocId } from '../world/locations';
 import { type HomeState } from '../world/houses';
 import { SPOT, SPOTS } from '../world/spots';
 import { hash01 } from '../core/clock';
@@ -31,17 +32,11 @@ import { OBSTACLES, persp, walkable, X, Y, type Obstacle, type Place } from '../
 interface Particle { s: Sprite; vx: number; vy: number }
 export type CamMode = 'follow' | 'free' | 'overview' | 'auto';
 
-const ZOOM: Record<Place, [number, number]> = { out: [0.45, 2.6], home: [0.9, 2.4] };
-const CLAMP: Record<Place, { l: number; r: number; t: number; b: number }> = {
-  out: { l: X(-1.05), r: X(2.05), t: 0, b: Y(1.32) },
-  home: { l: 0, r: 1000, t: 480, b: 1800 },
-};
-const OVERVIEW: Record<Place, { x: number; y: number; z: number }> = {
-  out: { x: X(0.5), y: Y(0.84), z: 0.62 },
-  home: { x: 500, y: 1330, z: 0.95 },
-};
+const ZOOM = (p: Place) => LOC.get(p)!.zoom;
+const CLAMP = (p: Place) => LOC.get(p)!.clamp;
+const OVERVIEW = (p: Place) => LOC.get(p)!.overview;
 
-interface Plane { root: Container; world: Container; items: SceneItem[] }
+interface Plane { root: Container; world: Container; items: SceneItem[]; town?: Town; loading?: Promise<void> }
 
 export class Stage {
   app = new Application();
@@ -81,7 +76,7 @@ export class Stage {
   /** camera (world units); target values are eased towards */
   cam = { mode: 'follow' as CamMode, x: X(0.5), y: Y(0.85), z: 1.4, tx: X(0.5), ty: Y(0.85), tz: 1.4, followId: null as string | null, userAt: 0, autoAt: 0, autoId: null as string | null };
   /** remembered zoom per place, so going in/out restores the framing */
-  private zoomOf: Record<Place, number> = { out: 1.4, home: 1.25 };
+  private zoomOf = Object.fromEntries(LOCS.map((l) => [l.id, l.zoomIn])) as Record<Place, number>;
   /** texture px per world unit at the zoom we keep crisp (for rigs) */
   texPx = 1;
   onTick?: (dt: number) => void;
@@ -193,7 +188,13 @@ export class Stage {
     // warm dark surround so zooming out inside never shows the sky
     const surround = new Graphics().rect(-2000, -1000, 5000, 5000).fill(0x3a2c22);
     ph.root.addChild(surround, home.bg, ph.world);
-    this.planes = { out: po, home: ph };
+    const town = Object.fromEntries(PLACES.filter((p) => p !== 'out' && p !== 'home').map((p) => {
+      const pl = mk([]);
+      pl.root.addChild(pl.world);
+      pl.root.visible = false;
+      return [p, pl];
+    }));
+    this.planes = { out: po, home: ph, ...town } as Record<Place, Plane>;
     ph.root.visible = false;
 
     this.ambient = new Sprite(W);
@@ -201,7 +202,7 @@ export class Stage {
     this.curtain = new Sprite(W);
     this.curtain.tint = 0x2a211a;
     this.curtain.alpha = 0;
-    this.app.stage.addChild(this.sky, po.root, ph.root, this.ambient, this.fx, this.overlay, this.curtain);
+    this.app.stage.addChild(this.sky, po.root, ph.root, ...Object.values(town).map((p) => p.root), this.ambient, this.fx, this.overlay, this.curtain);
   }
 
   /**
@@ -242,10 +243,10 @@ export class Stage {
   // ------------------------------------------------------------ camera
 
   private clampCam(place: Place, x: number, y: number, z: number) {
-    const [z0, z1] = ZOOM[place];
+    const [z0, z1] = ZOOM(place);
     z = Math.max(z0, Math.min(z1, z));
     const s = this.s0 * z, W = this.app.screen.width, H = this.app.screen.height;
-    const c = CLAMP[place];
+    const c = CLAMP(place);
     const hw = W / 2 / s, hh = H / 2 / s;
     const fit = (v: number, lo: number, hi: number) => (hi - lo < 0 ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
     // a panel covering the bottom of the screen lets the camera run further down
@@ -272,10 +273,11 @@ export class Stage {
     const root = this.planes[this.viewPlace].root;
     root.scale.set(s);
     root.position.set(W / 2 - c.x * s, H / 2 - c.y * s);
-    if (this.viewPlace === 'out') {
+    const far = this.viewPlace === 'out' ? this.outdoor.far : this.planes[this.viewPlace].town?.far;
+    if (far && isOutdoor(this.viewPlace)) {
       // the far layer (sea + hills) drifts a little slower than the ground: depth
       const k = 0.18;
-      this.outdoor.far.position.set((c.x - X(0.5)) * k, (c.y - Y(0.85)) * k * 0.5);
+      far.position.set((c.x - X(0.5)) * k, (c.y - Y(0.85)) * k * 0.5);
     }
   }
 
@@ -292,7 +294,7 @@ export class Stage {
     c.mode = mode;
     if (followId !== undefined) c.followId = followId;
     if (mode === 'follow' && !c.followId) c.followId = this.actors[0]?.rec.id ?? null;
-    if (mode === 'overview') { const o = OVERVIEW[this.viewPlace]; c.tx = o.x; c.ty = o.y; c.tz = o.z; }
+    if (mode === 'overview') { const o = OVERVIEW(this.viewPlace); c.tx = o.x; c.ty = o.y; c.tz = o.z; }
     if (mode === 'auto') c.autoAt = 0;
     if (mode === 'follow' || mode === 'auto') c.tz = this.zoomOf[this.viewPlace];
     this.onView?.(this.viewPlace, mode);
@@ -302,23 +304,47 @@ export class Stage {
   setView(place: Place) {
     if (place === this.viewPlace && !this.pendingView) return;
     this.pendingView = place;
+    this.loadPlace(place);
   }
 
+  /** Town art is built the first time a place is looked at. */
+  loadPlace(place: Place): Promise<void> {
+    const pl = this.planes[place];
+    if (place === 'out' || place === 'home' || pl.town) return Promise.resolve();
+    return (pl.loading ??= buildTown(place as LocId, this.px).then((t) => {
+      pl.town = t;
+      pl.root.addChildAt(t.far, 0);
+      pl.root.addChildAt(t.ground, 1);
+      pl.items = t.items;
+      for (const it of t.items) pl.world.addChild(it);
+    }));
+  }
+  private ready(place: Place) { return place === 'out' || place === 'home' || !!this.planes[place].town; }
+
+  private lastView: Place = 'out';
   private swapView(place: Place) {
+    this.lastView = this.viewPlace;
     this.zoomOf[this.viewPlace] = this.cam.mode === 'overview' ? this.zoomOf[this.viewPlace] : this.cam.z;
     this.planes[this.viewPlace].root.visible = false;
     this.viewPlace = place;
     this.planes[place].root.visible = true;
     const c = this.cam;
     if (c.mode === 'free') {
-      // free camera: start from the door on the new side
-      const door = SPOT.get(place === 'home' ? 'idoor' : 'door')!.use[0];
-      const d = { x: door.x + (place === 'home' ? 120 : 0), y: door.y + (place === 'home' ? 110 : 120) };
+      // free camera: start from the door (house) or the gate you came through (town)
+      const prev = this.lastView;
+      let d: { x: number; y: number };
+      if ((place === 'home' && prev === 'out') || (place === 'out' && prev === 'home')) {
+        const door = SPOT.get(place === 'home' ? 'idoor' : 'door')!.use[0];
+        d = { x: door.x + (place === 'home' ? 120 : 0), y: door.y + (place === 'home' ? 110 : 120) };
+      } else {
+        const a = arrival(place, prev);
+        d = { x: a.x, y: a.y - 120 };
+      }
       c.tx = c.x = d.x; c.ty = c.y = d.y;
     }
     c.z = c.tz = this.zoomOf[place];
-    if (c.mode === 'overview') { const o = OVERVIEW[place]; c.tx = o.x; c.ty = o.y; c.tz = o.z; }
-    this.fx.visible = place === 'out';
+    if (c.mode === 'overview') { const o = OVERVIEW(place); c.tx = o.x; c.ty = o.y; c.tz = o.z; }
+    this.fx.visible = isOutdoor(place);
     this.snap();
     this.onView?.(place, c.mode);
   }
@@ -543,7 +569,7 @@ export class Stage {
     const target = gradeAt(hour, this.clock.weather());
     const kg = this.grade ? Math.min(1, dt * 3) : 1;
     const g = (this.grade = this.grade ? blend(this.grade, target, kg) : target);
-    const out = this.viewPlace === 'out';
+    const out = isOutdoor(this.viewPlace);
     this.sky.visible = out;
     this.skyTop.tint = g.skyTop;
     this.skyBottom.tint = g.skyBottom;
@@ -575,7 +601,7 @@ export class Stage {
     // view switching through a short curtain fade
     if (this.pendingView) {
       this.curtain.alpha = Math.min(1, this.curtain.alpha + dt * 7);
-      if (this.curtain.alpha >= 1) { const p = this.pendingView; this.pendingView = null; this.swapView(p); }
+      if (this.curtain.alpha >= 1 && this.ready(this.pendingView)) { const p = this.pendingView; this.pendingView = null; this.swapView(p); }
     } else if (this.curtain.alpha > 0) this.curtain.alpha = Math.max(0, this.curtain.alpha - dt * 5);
 
     // camera easing

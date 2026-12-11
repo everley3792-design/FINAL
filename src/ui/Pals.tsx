@@ -5,6 +5,7 @@ import { useState } from 'preact/hooks';
 import { EMO, emotion, NEED_ZH, NEEDS, relKey, type Identity, type Rel } from '../sim/life';
 import { chemistry, IDENTITY, nameFor, relLabel, romanceAllowed, STATE_ZH } from '../sim/social';
 import { ACTION } from '../sim/actions';
+import { LOC } from '../world/locations';
 import { archetype, DIMS, TRAIT } from '../sim/personality';
 import type { Choice } from '../sim/brain';
 
@@ -48,7 +49,8 @@ export function StatusPanel({ id }: { id: string }) {
   const p = c.persona;
   const emo = life ? EMO[emotion(life)] : null;
   const act = life?.act ? ACTION.get(life.act.id) : null;
-  const doing = a?.hidden ? (act ? `在家・${act.label}` : '在家裡') : act ? (life!.act!.phase === 'go' ? `正要去${act.label}` : act.label) : a ? BODY_ZH[a.body] : '不在島上';
+  const town = a && a.place !== 'out' && a.place !== 'home' ? LOC.get(a.place)!.name + '・' : '';
+  const doing = a?.hidden ? (act ? `在家・${act.label}` : '在家裡') : town + (act ? (life!.act!.phase === 'go' ? `正要去${act.label}` : act.label) : a ? BODY_ZH[a.body] : '不在島上');
   const wants = life ? dedupe(game.sim.choices(id)).slice(0, 3) : [];
   const arch = life ? archetype(life.pers.dims) : null;
   const dims = life ? DIMS.map(([k, zh, hi, lo]) => ({ k, zh, hi, lo, v: life.pers.dims[k] })).sort((x, y) => Math.abs(y.v - 0.5) - Math.abs(x.v - 0.5)).slice(0, 5) : [];

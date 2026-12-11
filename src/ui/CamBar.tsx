@@ -4,6 +4,7 @@
  *   - door button: 進屋看看 / 回到戶外
  */
 import { useState } from 'preact/hooks';
+import { LOC } from '../world/locations';
 import { game } from '../game';
 import type { CamMode } from '../render/stage';
 
@@ -23,6 +24,7 @@ export function CamBar() {
   const v = game.view.value;
   const cur = MODES.find((m) => m[0] === v.mode)!;
   const inside = v.place === 'home';
+  const town = v.place !== 'home' && v.place !== 'out';
   return (
     <>
       <div class="cam-bar">
@@ -30,12 +32,12 @@ export function CamBar() {
           <Icon d={cur[3]} />
           <span>{cur[1]}</span>
         </button>
-        <button class="round-btn" onClick={() => (inside ? game.goOutside(false) : game.goInside(false))} aria-label={inside ? '回到戶外' : '進屋看看'}>
-          <Icon d={inside ? DOOR_OUT : DOOR_IN} />
-          <span>{inside ? '戶外' : '屋內'}</span>
+        <button class="round-btn" onClick={() => (inside || town ? game.goOutside(false) : game.goInside(false))} aria-label={inside ? '回到戶外' : town ? '回小島' : '進屋看看'}>
+          <Icon d={inside || town ? DOOR_OUT : DOOR_IN} />
+          <span>{inside ? '戶外' : town ? '小島' : '屋內'}</span>
         </button>
       </div>
-      {inside && <div class="place-tag">小屋裡</div>}
+      {(inside || town) && <div class="place-tag">{LOC.get(v.place)!.name}</div>}
       {open && (
         <div class="cam-pop" role="menu" onClick={() => setOpen(false)}>
           {MODES.map(([k, label, hint, d]) => (

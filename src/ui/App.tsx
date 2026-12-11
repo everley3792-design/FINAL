@@ -11,6 +11,7 @@ import { Onboarding } from './onboard/Onboarding';
 import { Creator } from './onboard/Creator';
 import { HomeEditor } from './onboard/HomeEditor';
 import { recordFromDraft } from '../sim/create';
+import { WorldPanel } from './World';
 import { PalsPanel, StatusPanel, swatch } from './Pals';
 import { native } from '../bridge/native';
 
@@ -41,14 +42,6 @@ const NAV: [Tab, string, string][] = [
   ['create', '創作', 'M14.5 5.5l4 4L9 19H5v-4zM12.5 7.5l4 4'],
   ['daily', '日常', 'M6 4.5h12a1 1 0 0 1 1 1v14l-3-2-3 2-3-2-3 2v-14a1 1 0 0 1 1-1zM9 9h6M9 12.5h4'],
 ];
-
-/** Honest placeholder: states which phase rebuilds this area. */
-const Pending = ({ phase, what }: { phase: string; what: string }) => (
-  <div class="pending">
-    <b>{what}</b>
-    <p>這一區正在新引擎上重建（{phase}）。舊版資料已完整保留，重建完成後會自動接上。</p>
-  </div>
-);
 
 export function App() {
   const [tab, setTab] = useState<Tab>('home');
@@ -138,7 +131,7 @@ export function App() {
         <PalsPanel />
       </Sheet>
       <Sheet open={panel === 'world'} title="世界" onClose={close}>
-        <Pending phase="P8" what="世界地圖與多地點探索" />
+        <WorldPanel onGo={() => { setPanel(null); setTab('home'); }} />
       </Sheet>
       {panel === 'create' && (
         <Creator title="新夥伴" doneLabel="搬進小島" onCancel={close} onDone={async (d) => {

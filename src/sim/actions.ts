@@ -8,6 +8,7 @@
 import type { Body, Face } from '../render/rig';
 import { SPOT, type SpotId } from '../world/spots';
 import type { Place } from '../world/space';
+import { isOutdoor } from '../world/locations';
 import type { Need } from './life';
 
 export interface WorldView {
@@ -122,7 +123,7 @@ export function placeOf(a: ActionDef): Place | null {
   if (a.at === 'here' || a.at === 'partner') return null;
   return SPOT.get(a.at)?.place ?? 'out';
 }
-export const indoor = (a: ActionDef) => placeOf(a) === 'home';
+export const indoor = (a: ActionDef) => { const p = placeOf(a); return !!p && !isOutdoor(p); };
 
 /** Fill narration placeholders. */
 export function narrate(tpl: string, a: string, b = '', p = '') {

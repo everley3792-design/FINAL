@@ -20,6 +20,10 @@ import { LAND, OBSTACLES, persp, walkable, X, Y, GRASS_POLY, type Place } from '
 import { HOUSE, HOUSE_ANCHOR, HOUSE_K, HOUSES, themed, type HomeState, type HouseKind } from '../world/houses';
 import { roomOf, type RoomLayout, type RoomWall } from '../world/rooms';
 import { SPOT, type SpotId } from '../world/spots';
+import { Text } from 'pixi.js';
+import { BACKDROP, PROP, roomSvg } from './locart';
+import { LINKS, LOC, type LocId } from '../world/locations';
+import { TOWN } from '../world/townspots';
 
 export type Anim = (t: number, night: number) => void;
 export interface SceneItem extends Container { anim?: Anim }
@@ -251,6 +255,7 @@ export async function buildOutdoor(px: number): Promise<Outdoor> {
     return it;
   };
   OBSTACLES.length = 0;
+  for (const l of LINKS) if (l.from === 'out') items.push(await signpost(l, 'out', px));
   const TREE = `<svg viewBox="-36 -106 72 112">${SCENE_TREE(0, 0, 1)}</svg>`;
   const BUSH = `<svg viewBox="-34 -32 68 38">${SCENE_BUSH(0, 0, 1)}</svg>`;
   const trees = await Promise.all([
@@ -611,3 +616,67 @@ export async function buildInterior(px: number, kind: HouseKind = 'cottage'): Pr
 
 export { walkable };
 export type { Place };
+
+
+// ---------------------------------------------------------------- town places
+
+export interface Town { far: Container; ground: Container; items: SceneItem[] }
+
+/** Rasterise a big SVG in 1000-unit tiles over a world rectangle. */
+async function tiles(svg: string, into: Container, scale: number, area: { l: number; t: number; r: number; b: number }) {
+  const T = 1000;
+  const jobs: Promise<void>[] = [];
+  for (let y = area.t; y < area.b; y += T) for (let x = area.l; x < area.r; x += T) {
+    const w = Math.min(T, area.r - x), h = Math.min(T, area.b - y);
+    const tile = svg.replace(/viewBox="[^"]*"/, `viewBox="${x} ${y} ${w} ${h}"`);
+    jobs.push(rasterSvg(tile, scale).then((r) => {
+      if (!r) return;
+      const sp = new Sprite(r.tex);
+      sp.scale.set(1 / r.scale);
+      sp.position.set(r.x, r.y);
+      into.addChild(sp);
+    }));
+  }
+  await Promise.all(jobs);
+}
+
+const SIGN_W = 90;
+
+/** A wooden signpost with the destination's name, standing at a gate. */
+async function signpost(l: (typeof LINKS)[number], place: Place, px: number): Promise<SceneItem> {
+  const k = persp(l.gate.y, place);
+  const it = await svgObject(PROP.sign, l.gate.x, l.gate.y - 30, SIGN_W * k, px);
+  const t = new Text({ text: l.label, style: { fontSize: 20, fill: 0x5e4434, fontWeight: '700', fontFamily: 'system-ui, sans-serif' }, resolution: 3 });
+  t.anchor.set(0.5);
+  t.scale.set(k);
+  t.position.set(-3 * k, (-(90 - 22) / 90) * SIGN_W * 1.5 * k);
+  it.addChild(t);
+  return it;
+}
+
+export async function buildTown(id: LocId, px: number): Promise<Town> {
+  const loc = LOC.get(id)!;
+  const far = new Container(), ground = new Container(), items: SceneItem[] = [];
+  if (loc.outdoor) {
+    const bd = BACKDROP[id as 'plaza' | 'street' | 'beach' | 'forest'];
+    await Promise.all([
+      tiles(bd.far, far, Math.min(px, 0.8), { l: -1000, t: 800, r: 2000, b: 1500 }),
+      tiles(bd.ground, ground, Math.min(px, 1.0), { l: -1000, t: 1240, r: 2000, b: 2900 }),
+    ]);
+  } else {
+    ground.addChild(new Graphics().rect(-1000, -500, 3600, 3600).fill(id === 'cafe' ? 0x3a2c22 : 0x2e2a22));
+    await tiles(roomSvg(id as 'cafe' | 'library'), ground, Math.min(px, 1.4), { l: 0, t: 520, r: 1600, b: 1780 });
+  }
+  const layout = TOWN[id];
+  await Promise.all(layout.props.map(async (p) => {
+    const k = persp(p.y, id);
+    const it = await svgObject(PROP[p.k], p.x, p.y, p.w * k, px, { flat: p.flat, flip: p.flip });
+    items.push(it);
+    if (p.block) OBSTACLES.push({ x: p.x, y: p.y - 6, rx: p.block[0] * k, ry: p.block[1] * k, place: id });
+  }));
+  // signposts at the gates that lead to other outdoor places
+  if (loc.outdoor) {
+    items.push(...await Promise.all(LINKS.filter((l) => l.from === id && LOC.get(l.to)!.outdoor).map((l) => signpost(l, id, px))));
+  }
+  return { far, ground, items };
+}

@@ -17,7 +17,8 @@ export interface EventWhen {
   weather?: string[];
   season?: string[];
   /** where the main character is */
-  place?: ('out' | 'home')[];
+  /** 'out' = anywhere outdoors, 'home' = in the house, or a place id (plaza, beach, cafe…) */
+  place?: string[];
   /** main character has any of these traits */
   traits?: string[];
   /** …and none of these */

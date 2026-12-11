@@ -5,21 +5,23 @@
  * via X()/Y(). The island spans x −1…2 frames; the ground plane starts at
  * y = .54 frame and characters walk on y .55–1.10.
  *
- * Two places exist: 'out' (the island) and 'home' (inside the house).
+ * Places: 'out' (the island), 'home' (inside the house) and the town places
+ * of world/locations.ts, each with its own floor.
  */
 import { LAND_GRASS } from '../render/legacy/oc-art.js';
+import { isOutdoor, LOC, LOCS, type Place } from './locations';
 
 export const FRAME_W = 1000;
 export const FRAME_H = 2180;
 export const X = (v: number) => v * FRAME_W;
 export const Y = (v: number) => v * FRAME_H;
 
-export type Place = 'out' | 'home';
+export type { Place } from './locations';
 
 /** Depth scale: things further back (smaller y) are drawn smaller. Same curve as v3.3. */
 export const persp = (y: number, place: Place = 'out') => {
   const v = y / FRAME_H;
-  if (place === 'home') return 0.74 + 0.24 * Math.max(0, Math.min(1, (v - 0.5) / 0.32));
+  if (!isOutdoor(place)) return 0.74 + 0.24 * Math.max(0, Math.min(1, (v - 0.5) / 0.32));
   return 0.78 + 0.36 * Math.max(0, Math.min(1.3, (v - 0.55) / 0.325));
 };
 
@@ -68,11 +70,8 @@ function inPoly(x: number, y: number, poly: [number, number][]) {
   return inside;
 }
 
-/** Walk bounds per place (v3.3: left −.6, right 1.6, y .55…1.10). */
-export const BOUNDS: Record<Place, { l: number; r: number; t: number; b: number }> = {
-  out: { l: X(-0.6), r: X(1.6), t: Y(0.555), b: Y(1.1) },
-  home: { l: 150, r: 850, t: 1150, b: 1700 },
-};
+/** Walk bounds per place (island v3.3: left −.6, right 1.6, y .55…1.10). */
+export const BOUNDS = Object.fromEntries(LOCS.map((l) => [l.id, l.bounds])) as Record<Place, { l: number; r: number; t: number; b: number }>;
 
 /** Room floor (inside the house): a trapezoid in perspective. */
 export const ROOM_FLOOR: [number, number][] = [[200, 1130], [800, 1130], [905, 1730], [95, 1730]];
@@ -83,7 +82,8 @@ export const OBSTACLES: Obstacle[] = [];
 export function walkable(x: number, y: number, place: Place = 'out', margin = 0): boolean {
   const b = BOUNDS[place];
   if (x < b.l + margin || x > b.r - margin || y < b.t || y > b.b) return false;
-  if (place === 'out' ? !inPoly(x, y + 30 + margin * 0.3, GRASS_POLY) : !inPoly(x, y, ROOM_FLOOR)) return false;
+  if (!b) return false;
+  if (place === 'out' ? !inPoly(x, y + 30 + margin * 0.3, GRASS_POLY) : !inPoly(x, y, place === 'home' ? ROOM_FLOOR : LOC.get(place)!.floor)) return false;
   for (const o of OBSTACLES) {
     if (o.place !== place) continue;
     const dx = (x - o.x) / (o.rx + margin), dy = (y - o.y) / (o.ry + margin * 0.4);
@@ -104,5 +104,5 @@ export function randomSpot(place: Place = 'out', rand = Math.random): { x: numbe
     const x = b.l + rand() * (b.r - b.l), y = b.t + rand() * (b.b - b.t);
     if (walkable(x, y, place, 40)) return { x, y };
   }
-  return place === 'out' ? { x: 500, y: Y(0.82) } : { x: 500, y: 1450 };
+  return place === 'out' ? { x: 500, y: Y(0.82) } : { x: (b.l + b.r) / 2, y: isOutdoor(place) ? Y(0.86) : 1450 };
 }

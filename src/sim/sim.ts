@@ -9,6 +9,7 @@ import { Actor, clearPath, randomSpot, walkable } from '../world/actor';
 import { SPOT } from '../world/spots';
 import { ACTION, indoor, narrate, placeOf, type ActionDef, type WorldView } from './actions';
 import type { Place } from '../world/space';
+import { isOpen, isOutdoor, linkOf, NEXT, pathTo } from '../world/locations';
 import { inBedTime, pick, prefsFromLikes, scoreAll, sleepWindow, type Agent, type Choice } from './brain';
 import {
   addMoodlet, clamp, dailyHealth, emotion, fadeMemories, growthCheck, newCharLife, NEEDS, pruneMoodlets, rel, remember, tickNeeds,
@@ -121,7 +122,7 @@ export class Sim {
     };
   }
   /** Event-engine context for this moment (live) or for a past hour (catch-up). */
-  eventCtx(o: { at?: number; hour?: number; note?: string; placeOf?: (id: string) => 'out' | 'home'; free?: (id: string) => boolean } = {}): EventCtx {
+  eventCtx(o: { at?: number; hour?: number; note?: string; placeOf?: (id: string) => Place; free?: (id: string) => boolean } = {}): EventCtx {
     const at = o.at ?? this.clock.now();
     return {
       doc: this.doc, now: at, hour: o.hour ?? this.clock.hour(), weather: this.clock.weather(at), season: this.clock.season(), rand: this.rand,
@@ -336,18 +337,35 @@ export class Sim {
   private stroll(a: Actor) {
     // indoors with nothing to do: usually wander back outside
     if (a.place === 'home' && Math.random() < 0.6) { this.goTo(a, 'out'); return; }
+    // in town with nothing to do: drift home now and then, or wander to a neighbouring place
+    if (a.place !== 'home' && a.place !== 'out') {
+      const r = Math.random();
+      if (r < 0.25 || !isOpen(a.place, this.clock.date().getHours())) { this.goTo(a, 'out'); return; }
+      if (r < 0.4) { const n = NEXT[a.place].filter((x) => isOpen(x, this.clock.date().getHours())); if (n.length) { this.goTo(a, n[Math.floor(Math.random() * n.length)]); return; } }
+    }
     const p = randomSpot(a.place);
     a.command({ k: 'walk', x: p.x, y: p.y });
   }
 
-  /** Commands that bring `a` to `place` (through the door if needed). */
+  /** Commands that bring `a` to `place`: through the house door and/or along town gates. */
   private route(a: Actor, place: Place, tag?: string): Parameters<Actor['plan']>[0] {
     if (a.place === place) return [];
-    const door = SPOT.get(a.place === 'home' ? 'idoor' : 'door')!.use[0];
-    return [{ k: 'walk', x: door.x, y: door.y, tag }, { k: a.place === 'home' ? 'exit' : 'enter', tag }];
+    const cmds: Parameters<Actor['plan']>[0] = [];
+    let cur = a.place;
+    for (const next of pathTo(cur, place)) {
+      if ((cur === 'home' && next === 'out') || (cur === 'out' && next === 'home')) {
+        const door = SPOT.get(cur === 'home' ? 'idoor' : 'door')!.use[0];
+        cmds.push({ k: 'walk', x: door.x, y: door.y, tag }, { k: cur === 'home' ? 'exit' : 'enter', tag });
+      } else {
+        const g = linkOf(cur, next)!.gate;
+        cmds.push({ k: 'walk', x: g.x, y: g.y, tag }, { k: 'travel', to: next, tag });
+      }
+      cur = next;
+    }
+    return cmds;
   }
 
-  /** Player sent a character to the other place (house tap / ground tap across the door). */
+  /** Player sent a character somewhere (house tap / ground tap across the door / world map). */
   goTo(a: Actor, place: Place, p?: { x: number; y: number }) {
     this.finish(a, false);
     const cmds = this.route(a, place);
@@ -396,11 +414,12 @@ export class Sim {
       p.plan([{ k: 'act', body: def.social === 'play' ? 'hop' : 'idle', face: def.social === 'care' ? 'normal' : timid ? 'shy' : undefined, dur: secs + 20, lookAt: a.rec.id, tag: 'resp:' + tag }]);
       p.emote(def.social === 'care' ? '🥹' : '❗');
       a.plan([
+        ...this.route(a, p.place, tag),
         { k: 'walk', x, y, tag },
         { k: 'act', body: def.body, dur: secs, lookAt: p.rec.id, tag },
       ]);
     } else {
-      const place = placeOf(def) ?? a.place;
+      const place = def.at === 'wander' && isOutdoor(a.place) ? a.place : placeOf(def) ?? a.place;
       if (def.at === 'wander') ({ x, y } = randomSpot(place));
       else if (def.at !== 'here') {
         const sp = SPOT.get(def.at)!;

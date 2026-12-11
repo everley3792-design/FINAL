@@ -7,6 +7,10 @@
 import type { EventDef, EventStep } from '../content/schema';
 import { addMoodlet, clamp, emotion, NEEDS, relKey, remember, type CharLife, type JournalEntry, type LifeDoc } from './life';
 import { relOf, stateOf } from './social';
+import { isOutdoor, type Place } from '../world/locations';
+
+/** `when.place`: 'out' = anywhere outdoors, 'home' = in the house, or a place id. */
+export const placeMatches = (want: string[], p: Place) => want.includes(p) || (want.includes('out') && isOutdoor(p));
 
 export interface EventState {
   /** `${char}|${event}` → last game time it happened */
@@ -25,7 +29,7 @@ export interface EventCtx {
   name: (id: string) => string;
   journal: (e: JournalEntry) => void;
   /** where a character is ('out' / 'home') */
-  placeOf: (id: string) => 'out' | 'home';
+  placeOf: (id: string) => Place;
   /** awake and free to have a little moment */
   free: (id: string) => boolean;
   /** live only: show the event on the character */
@@ -53,7 +57,7 @@ export function eligible(ev: EventDef, ctx: EventCtx, a: string, b?: string): bo
   if (w.hours && !inHours(ctx.hour, w.hours)) return false;
   if (w.weather && !w.weather.includes(ctx.weather)) return false;
   if (w.season && !w.season.includes(ctx.season)) return false;
-  if (w.place && !w.place.includes(ctx.placeOf(a))) return false;
+  if (w.place && !placeMatches(w.place, ctx.placeOf(a))) return false;
   if (w.traits && !w.traits.some((t) => c.pers.traits.includes(t))) return false;
   if (w.notTraits && w.notTraits.some((t) => c.pers.traits.includes(t))) return false;
   if (w.emo && !w.emo.includes(emotion(c))) return false;

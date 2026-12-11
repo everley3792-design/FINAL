@@ -9,6 +9,7 @@ import type { CharacterRecord } from '../sim/character';
 import type { Body, Face, Pose, Rig } from '../render/rig';
 import { clearPath, persp, randomSpot, walkable, type Place } from './space';
 import { SPOT } from './spots';
+import { arrival, LOC } from './locations';
 
 export { clearPath, randomSpot, walkable } from './space';
 
@@ -37,6 +38,8 @@ export type Command = (
   /** go through the house door (fade out at one side, appear at the other) */
   | { k: 'enter' }
   | { k: 'exit' }
+  /** Leave through a town gate and appear at the linked place. */
+  | { k: 'travel'; to: Place }
 ) & { tag?: string };
 
 const slider = (c: CharacterRecord, k: string) => (c.persona.sliders[k] ?? 50) / 100;
@@ -92,7 +95,7 @@ export class Actor {
   constructor(public rec: CharacterRecord, rig: Rig) {
     this.rig = rig;
     this.view.addChild(this.rig.view);
-    const pl: Place = rec.place === 'home' ? 'home' : 'out';
+    const pl: Place = rec.place && LOC.has(rec.place) ? rec.place : 'out';
     const ok = !!rec.pos && walkable(rec.pos.x, rec.pos.y, pl);
     const p = ok ? rec.pos! : randomSpot('out');
     this.place = ok ? pl : 'out';
@@ -212,6 +215,22 @@ export class Actor {
     this.onPlace?.(this);
   }
 
+  /** Appear at `to`, next to the gate that leads back to where we came from. */
+  private crossGate(to: Place) {
+    let p = arrival(to, this.place);
+    if (!walkable(p.x, p.y, to)) {
+      // nudge toward the place centre until we stand on its floor
+      const c = randomSpot(to);
+      for (let i = 1; i <= 10 && !walkable(p.x, p.y, to); i++) p = { x: p.x + (c.x - p.x) * 0.2, y: p.y + (c.y - p.y) * 0.2 };
+      if (!walkable(p.x, p.y, to)) p = c;
+    }
+    this.place = to;
+    this.x = p.x;
+    this.y = p.y;
+    this.vx = this.vy = 0;
+    this.onPlace?.(this);
+  }
+
   // ------------------------------------------------------------ simulation
 
   update(dt: number, ctx: ActorCtx) {
@@ -259,6 +278,14 @@ export class Actor {
           this.body = 'idle';
           this.fade = Math.max(0, 1 - this.timer / 0.35);
           if (this.timer > 0.4) { this.crossDoor(to); this.fade = 0; this.end(); }
+          break;
+        }
+        case 'travel': {
+          if (this.place === c.to) { this.end(); break; }
+          crossing = true;
+          this.body = 'walk';
+          this.fade = Math.max(0, 1 - this.timer / 0.35);
+          if (this.timer > 0.4) { this.crossGate(c.to); this.fade = 0; this.end(); }
           break;
         }
       }

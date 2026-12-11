@@ -51,7 +51,7 @@ export interface CharacterRecord {
   /** Last known island position, restored on load. */
   pos?: { x: number; y: number };
   /** where the character was last: on the island or inside the house */
-  place?: 'out' | 'home';
+  place?: import('../world/locations').Place;
   createdAt: number;
 }
 

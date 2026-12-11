@@ -1,0 +1,102 @@
+// P8 end-to-end: the town. Characters walk between places through real gates
+// (island → plaza → street → café), the follow camera goes with them, the
+// world sheet lists every place with who is there, and each place renders.
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const out = process.env.SHOT_DIR || path.join(root, 'shots');
+(await import('node:fs')).mkdirSync(out, { recursive: true });
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 412, height: 900 }, hasTouch: true, isMobile: true });
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+const ok = [];
+const check = (name, cond, info = '') => ok.push([name, !!cond, info]);
+const G = (fn, arg) => page.evaluate(fn, arg);
+
+await page.goto('file://' + path.join(root, 'dist/index.html') + '?quick');
+await page.waitForFunction(() => window.OCS?.ready);
+await G(() => { const g = window.OCS; g.setHour(11); g.setWeather('clear'); });
+const id = await G(() => window.OCS.stage.actors[0].rec.id);
+
+// ---- travel: send the first character to the café, follow camera on them
+await G((id) => {
+  const g = window.OCS, a = g.stage.actors.find((x) => x.rec.id === id);
+  a.speedMul = 5;
+  g.setControlled(id, false);
+  g.stage.setCamMode('follow', id);
+  g.sim.held.add(id); // no AI plans while we watch the trip
+  g.sim.goTo(a, 'cafe');
+}, id);
+const seen = new Set();
+const views = new Set();
+for (let i = 0; i < 120; i++) {
+  await page.waitForTimeout(250);
+  const s = await G((id) => { const g = window.OCS, a = g.stage.actors.find((x) => x.rec.id === id); return { p: a.place, v: g.stage.viewPlace }; }, id);
+  seen.add(s.p); views.add(s.v);
+  if (s.p === 'cafe' && s.v === 'cafe') break;
+}
+check('a character walks island → plaza → street → café through the gates', ['plaza', 'street', 'cafe'].every((p) => seen.has(p)), [...seen].join('>'));
+check('the follow camera goes with them into the café', views.has('cafe') && views.has('street'), [...views].join('>'));
+await page.waitForTimeout(1200);
+await page.screenshot({ path: path.join(out, 'p8-cafe-arrive.png') });
+const inCafe = await G((id) => { const g = window.OCS, a = g.stage.actors.find((x) => x.rec.id === id); return { x: Math.round(a.x), y: Math.round(a.y), w: a.x > 95 && a.x < 1505 && a.y > 1130 && a.y < 1730 }; }, id);
+check('they stand on the café floor', inCafe.w, JSON.stringify(inCafe));
+
+// ---- and back home (four hops, ends inside the house)
+await G((id) => { const g = window.OCS, a = g.stage.actors.find((x) => x.rec.id === id); g.sim.goTo(a, 'home'); }, id);
+let back = '';
+for (let i = 0; i < 160 && back !== 'home'; i++) {
+  await page.waitForTimeout(250);
+  back = await G((id) => window.OCS.stage.actors.find((x) => x.rec.id === id).place, id);
+}
+check('and can find the way back home', back === 'home', back);
+await G((id) => { const g = window.OCS; g.sim.held.delete(id); g.stage.actors.find((x) => x.rec.id === id).speedMul = 1; }, id);
+
+// ---- world sheet
+await page.click('button.nav-btn:has-text("世界")');
+await page.waitForSelector('.world-row');
+const rows = await page.$$eval('.world-row', (els) => els.map((e) => e.dataset.place));
+check('the world sheet lists island, house and the six town places', rows.length === 8 && ['plaza', 'street', 'beach', 'forest', 'cafe', 'library'].every((p) => rows.includes(p)), rows.join(','));
+await page.screenshot({ path: path.join(out, 'p8-world.png') });
+await page.click('.world-row[data-place="beach"] button:has-text("去看看")');
+await page.waitForTimeout(2500);
+check('去看看 switches the camera to that place', (await G(() => window.OCS.stage.viewPlace)) === 'beach');
+check('the camera bar names the place and offers the way back', (await page.textContent('.place-tag')) === '海灘');
+await page.screenshot({ path: path.join(out, 'p8-beach.png') });
+
+// ---- 帶…過去: pick a character and send them to the forest
+await page.click('button.nav-btn:has-text("世界")');
+await page.waitForSelector('.world-row');
+await page.click('.world-row[data-place="forest"] button.btn:not(.ghost)');
+await G(() => { for (const a of window.OCS.stage.actors) a.speedMul = 5; });
+let f = '';
+for (let i = 0; i < 120 && f !== 'forest'; i++) {
+  await page.waitForTimeout(250);
+  f = await G((id) => window.OCS.stage.actors.find((x) => x.rec.id === id).place, id);
+}
+check('帶…過去 walks the chosen character to the forest', f === 'forest', f);
+
+// ---- every place has its art and gates; closed hours are honoured
+for (const p of ['plaza', 'street', 'forest', 'library']) {
+  await G((p) => { const g = window.OCS; g.stage.setCamMode('free'); g.stage.setView(p); }, p);
+  await page.waitForTimeout(2200);
+  const n = await G((p) => window.OCS.stage.planes[p].root.children.length, p);
+  check(`${p} is built (${n} layers)`, n >= 2);
+  await page.screenshot({ path: path.join(out, `p8-${p}.png`) });
+}
+await G(() => window.OCS.setHour(23));
+await page.click('button.nav-btn:has-text("世界")');
+await page.waitForSelector('.world-row');
+const closed = await page.$eval('.world-row[data-place="cafe"]', (e) => e.classList.contains('closed'));
+check('the café shows as closed at 23:00', closed);
+
+check('no page errors', errors.length === 0, errors.join(' | '));
+await browser.close();
+let fail = 0;
+for (const [n, p, info] of ok) { console.log(`${p ? 'PASS' : 'FAIL'}  ${n}${info ? '  — ' + info : ''}`); if (!p) fail++; }
+console.log(`\n${ok.length - fail}/${ok.length} passed`);
+process.exit(fail ? 1 : 0);

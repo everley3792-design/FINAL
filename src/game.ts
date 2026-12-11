@@ -438,6 +438,15 @@ export class Game {
     this.stage.setView('out');
   }
 
+  /** Look at any place (world map); with `who`, that character walks there too. */
+  visit(place: Place, who?: string) {
+    const a = who ? this.actor(who) : undefined;
+    if (a && a.place !== place) this.sim.goTo(a, place);
+    if (a && this.stage.cam.mode === 'follow' && this.stage.cam.followId === a.rec.id) return; // the camera walks with them
+    if (this.stage.cam.mode === 'follow' || this.stage.cam.mode === 'auto') this.stage.setCamMode('free');
+    this.stage.setView(place);
+  }
+
   readClock(): ClockView {
     const c = this.clock, d = c.date();
     return {
