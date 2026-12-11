@@ -42,7 +42,7 @@ function stageFor(ev: EventDef) {
   };
   const log: JournalEntry[] = [];
   const ctx: EventCtx = {
-    doc, now: NOW, hour: w.hours ? w.hours[0] : 12, weather: w.weather?.[0] ?? 'clear', season: w.season?.[0] ?? 'spring',
+    doc, now: NOW, hour: w.hours ? w.hours[0] : 12, weather: w.weather?.[0] ?? 'clear', season: w.season?.[0] ?? 'spring', fest: w.fest?.[0] ?? null,
     rand: () => 0.01, name: (id) => (id === 'a' ? '阿布' : '小橘'), journal: (e) => log.push(e),
     placeOf: () => (w.place?.[0] ?? 'out') as Place, free: () => true,
   };
@@ -119,6 +119,7 @@ describe('conditions really gate', () => {
       if (w.weather && !w.weather.includes('fog')) probe((c) => (c.weather = 'fog'));
       if (w.place?.length === 1) probe((c) => (c.placeOf = () => (w.place![0] === 'home' ? 'out' : 'home')));
       if (w.traits) probe((_c, d) => (d.chars.a.pers.traits = []));
+      if (w.fest) { probe((c) => (c.fest = null)); probe((c) => (c.fest = w.fest![0] === 'summer' ? 'winter' : 'summer')); }
       if (w.rel && !w.rel.includes('cut')) probe((_c, d) => (d.rels[relKey('a', 'b')].state = 'cut'));
       if (w.prereq) probe((_c, d) => (evState(d).last = {}));
     }

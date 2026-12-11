@@ -25,6 +25,10 @@ export interface Settings {
   haptics: boolean;
   /** may characters fall in love (relationships stay friendships when off) */
   romance?: boolean;
+  /** 小劇場 moments are photographed into the album */
+  autoPhoto?: boolean;
+  /** sound volumes 0..1 (P10) */
+  sound?: { master: number; sfx: number; amb: number };
   custom: { fps: 30 | 60; resolution: number; particles: number; maxActors: number };
 }
 
@@ -194,6 +198,16 @@ export class SaveStore {
       const r = db.transaction('assets', 'readonly').objectStore('assets').get(id);
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
+    });
+  }
+
+  async deleteAsset(id: string): Promise<void> {
+    const db = await this.conn;
+    await new Promise<void>((res, rej) => {
+      const tx = db.transaction('assets', 'readwrite');
+      tx.objectStore('assets').delete(id);
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
     });
   }
 

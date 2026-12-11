@@ -18,7 +18,7 @@ import { apply as applyFurn, type FurnAct, type FurnKey } from './world/furnitur
 import { SPOT } from './world/spots';
 import type { HomeState } from './world/houses';
 import { attachInput } from './render/input';
-import { Texture } from 'pixi.js';
+import { Rectangle, Texture } from 'pixi.js';
 import { budgetFor } from './core/quality';
 import { Stage, type CamMode } from './render/stage';
 import { bashful, Sim } from './sim/sim';
@@ -33,11 +33,13 @@ import { giftable, giftEffect, taste, TASTE_ICON, WISH_REWARD, type Taste } from
 import { listItem, tickStall, unlist } from './econ/workshop';
 import { JOB } from './econ/jobs';
 import { lv } from './econ/skills';
-import { festivalOn } from './econ/festivals';
+import { festivalOn, gathering, nextFestival } from './econ/festivals';
 import { GOOD } from './econ/goods';
 import { RECIPE, stuff, CROPS } from './sim/items';
 import { see, track } from './econ/tally';
 import { addMoodlet, remember } from './sim/life';
+import { DEFAULT_VOLUMES, sound, type Sfx } from './audio/sound';
+import { isOpen, isOutdoor } from './world/locations';
 
 export interface ClockView { hm: string; date: string; phase: string; weather: Weather; season: Season; speed: number; paused: boolean; hour: number }
 
@@ -63,7 +65,11 @@ export class Game {
     camera: (t) => this.stage.setCine(t),
     reduced: () => this.reducedMotion(),
     rand: Math.random,
+    snap: (title, ids) => { if (this.doc.settings.autoPhoto !== false) void this.photo(title, ids); },
+    cue: () => sound.play('chime'),
   });
+  /** procedural sound (P10) */
+  sound = sound;
 
   clockView = signal<ClockView>(this.readClock());
   settings = signal<Settings>(this.doc.settings);
@@ -91,6 +97,8 @@ export class Game {
   view = signal<{ place: Place; mode: CamMode }>({ place: 'out', mode: 'follow' });
   /** short message at the bottom (transactions, rewards, refusals with the reason) */
   toast = signal<{ text: string; kind: 'ok' | 'warn' | 'gift'; id: number } | null>(null);
+  /** camera shutter (bumped per photo; the UI flashes) */
+  flash = signal(0);
   /** finished, unclaimed quests (nav badge) */
   questReady = signal(0);
   /** Android shell state (desktop pets); `available` is false in a browser. */
@@ -196,6 +204,15 @@ export class Game {
         this.save();
       }
     }, 1000);
+
+    // sound: the context may only start from a user gesture
+    sound.setVolumes(this.doc.settings.sound ?? DEFAULT_VOLUMES);
+    const unlock = () => sound.unlock();
+    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+    window.addEventListener('keydown', unlock, { capture: true, passive: true });
+    document.addEventListener('click', (e) => { if ((e.target as Element | null)?.closest?.('button')) sound.play('tap'); }, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => sound.setHidden(document.hidden));
+    this.stage.onFirework = (x) => sound.play('boom', { pan: x * 1.6 - 0.8, gain: 0.55 + Math.random() * 0.3 });
 
     const flush = () => this.flushNow();
     document.addEventListener('visibilitychange', () => document.hidden && flush());
@@ -415,6 +432,10 @@ export class Game {
       const b = await this.store.getAsset(c.art.asset).catch(() => undefined);
       if (b) assets[c.art.asset] = await blobToDataUrl(b);
     }
+    for (const p of this.doc.life?.album ?? []) {
+      const b = await this.store.getAsset('photo:' + p.id).catch(() => undefined);
+      if (b) assets['photo:' + p.id] = await blobToDataUrl(b);
+    }
     return new Blob([JSON.stringify({ format: 'ocs4-backup', exportedAt: Date.now(), doc: this.doc, assets })], { type: 'application/json' });
   }
 
@@ -496,9 +517,11 @@ export class Game {
   }
 
   /** After any money/bag change: refresh what the UI shows and save (one write for everything). */
-  private settle(r: TxResult, okText?: string) {
-    if (!r.ok) { this.say(r.msg, 'warn'); this.haptic(20); return false; }
+  private settle(r: TxResult, okText?: string, sfx?: Sfx) {
+    if (!r.ok) { this.say(r.msg, 'warn'); this.haptic(20); sound.play('warn'); return false; }
+    const was = this.coins.value;
     this.coins.value = this.doc.ledger.coins;
+    sound.play(sfx ?? (this.coins.value > was ? 'coin' : this.coins.value < was ? 'spend' : 'pop'));
     this.lifeVer.value++;
     this.refreshQuests();
     this.save();
@@ -522,7 +545,7 @@ export class Game {
     const q = [...b.daily, ...b.weekly, ...b.fest, ...b.ach].find((x) => x.key === key);
     const r = claimQuest(this.doc, key, this.clock.now(), this.day(), this.clock.date(), this.clock.season());
     const got = q ? [q.def.coins ? `${q.def.coins} 金幣` : '', ...Object.entries(q.def.items ?? {}).map(([k, n]) => `${iconOf(k)}${nameOf(k)}${n > 1 ? `×${n}` : ''}`)].filter(Boolean).join('、') : '';
-    return this.settle(r, `領到了 ${got}`);
+    return this.settle(r, `領到了 ${got}`, 'claim');
   }
   quests() { return board(this.doc, this.day(), this.clock.date(), this.clock.season()); }
   refreshQuests() { this.questReady.value = this.quests().ready; }
@@ -556,7 +579,7 @@ export class Game {
       this.coins.value = this.doc.ledger.coins;
       this.refreshQuests();
       this.save();
-      if (this.ready && !document.hidden) this.say(`${this.sim.name(id)}下班了，帶回 ${wage} 金幣 ${j.icon}`);
+      if (this.ready && !document.hidden) { this.say(`${this.sim.name(id)}下班了，帶回 ${wage} 金幣 ${j.icon}`); sound.play('coin', { gain: 0.6 }); }
     }
   }
 
@@ -582,7 +605,7 @@ export class Game {
       if (t === 2) { track(this.sim.doc, day, 'gift:love'); remember(c, { t: now, kind: 'gift', text: `收到超喜歡的${nm}`, with: [], emo: 'happy', importance: 0.5 }); }
       this.sim.journal({ t: now, who: [id], text: `你送了${nm}${iconOf(item)}給${name}——${GIFT_JOURNAL[t + 2]}`, star: t === 2 });
     } }, now, day);
-    if (!this.settle(r)) return null;
+    if (!this.settle(r, undefined, t === 2 ? 'love' : 'gift')) return null;
     a?.emote(TASTE_ICON[t]);
     if (a && a.body !== 'sleep') { a.say(giftLine(t, c), 3); a.command(t >= 1 ? { k: 'hop' } : { k: 'wave' }); }
     this.say(`${name}：${['討厭', '不太喜歡', '還可以', '喜歡', '超喜歡'][t + 2]}${nm} ${TASTE_ICON[t]}`, 'gift');
@@ -600,6 +623,76 @@ export class Game {
       if (this.settle(rw)) { a?.emote('🌠'); this.say(`實現了${name}的願望！+${WISH_REWARD} 金幣 🌠`, 'gift'); }
     }
     return t;
+  }
+
+  // ---------------------------------------------------------- photos (P9)
+
+  /**
+   * Take a photo of what's on screen (no UI): a downscaled JPEG in the asset
+   * store and an album entry in the save. `auto` = a 小劇場 moment.
+   */
+  async photo(auto?: string, ids?: string[]): Promise<string | null> {
+    if (!this.ready) return null;
+    const st = this.stage, app = st.app;
+    const W = app.screen.width, H = app.screen.height;
+    let blob: Blob | null = null;
+    // a 4:5 frame (a print, not a screenshot), centred on whoever is in the picture
+    const inView = st.actors.filter((a) => a.place === st.viewPlace && !a.hidden && (!ids || ids.includes(a.rec.id))).map((a) => st.toScreen(a.x, a.y - 40)).filter((p) => p.x > -20 && p.x < W + 20 && p.y > 0 && p.y < H);
+    const fw = Math.min(W, Math.round(H * 0.8)), fh = Math.min(H, Math.round(fw * 1.25));
+    const cx = inView.length ? inView.reduce((s, p) => s + p.x, 0) / inView.length : W / 2;
+    const cy = inView.length ? inView.reduce((s, p) => s + p.y, 0) / inView.length : H * 0.55;
+    const fx = Math.max(0, Math.min(W - fw, Math.round(cx - fw / 2))), fy = Math.max(0, Math.min(H - fh, Math.round(cy - fh * 0.55)));
+    try {
+      const canvas = app.renderer.extract.canvas({ target: app.stage, frame: new Rectangle(fx, fy, fw, fh), resolution: Math.min(1.5, 1000 / Math.max(fw, fh)) }) as HTMLCanvasElement;
+      blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.84));
+    } catch { /* fall through */ }
+    if (!blob) { this.say('這張沒拍成功，再試一次？', 'warn'); return null; }
+    const id = 'ph' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    try { await this.store.putAsset('photo:' + id, blob); } catch { this.say('相簿空間不足，照片沒有存下來', 'warn'); return null; }
+    const place = st.viewPlace, now = this.clock.now(), day = this.day();
+    const who = ids ?? st.actors.filter((a) => a.place === place && !a.hidden).filter((a) => { const p = st.toScreen(a.x, a.y); return p.x > -40 && p.x < W + 40 && p.y > -40 && p.y < H + 80; }).map((a) => a.rec.id);
+    const album = (this.sim.doc.album ??= []);
+    album.unshift({ id, t: now, place, who, auto });
+    track(this.sim.doc, day, 'photo');
+    track(this.sim.doc, day, 'photo:' + place);
+    // keep the album bounded: the oldest photos that aren't favourites go first
+    const MAX = 150;
+    while (album.length > MAX) {
+      const i = album.map((p) => !p.fav).lastIndexOf(true);
+      if (i < 0) break;
+      const [old] = album.splice(i, 1);
+      void this.store.deleteAsset('photo:' + old.id).catch(() => {});
+    }
+    this.flash.value++;
+    sound.play('shutter', { gain: auto ? 0.5 : 1 });
+    this.haptic(12);
+    this.lifeVer.value++;
+    this.refreshQuests();
+    this.save();
+    if (!auto) this.say('拍好了，收進相簿 📷');
+    return id;
+  }
+
+  photoBlob(id: string) { return this.store.getAsset('photo:' + id); }
+
+  editPhoto(id: string, patch: { cap?: string; fav?: boolean }) {
+    const p = this.sim.doc.album?.find((x) => x.id === id);
+    if (!p) return;
+    if (patch.cap !== undefined) p.cap = patch.cap.slice(0, 60);
+    if (patch.fav !== undefined) p.fav = patch.fav;
+    this.lifeVer.value++;
+    this.save();
+  }
+
+  /** Remove a photo (the UI asks first). The entry goes first, then the image. */
+  async deletePhoto(id: string) {
+    const l = this.sim.doc;
+    if (!l.album?.some((x) => x.id === id)) return;
+    l.album = l.album.filter((x) => x.id !== id);
+    this.lifeVer.value++;
+    this.save();
+    await this.store.deleteAsset('photo:' + id).catch(() => {});
+    this.say('照片刪掉了');
   }
 
   /** Mark today's festival as attended (achievements) — called while a festival is on. */
@@ -621,10 +714,19 @@ export class Game {
       this.lifeVer.value++;
       this.save();
       this.say(`工坊賣出了${sold.map((l) => nameOf(l.item)).join('、')}（+${sold.reduce((s, l) => s + l.price, 0)} 金幣）`);
+      sound.play('coin');
     }
     this.attend();
     this.refreshQuests();
+    const f = this.festival(), h = this.clock.hour();
+    const gather = gathering(f, h);
+    this.stage.setFestival(f, gather && (h >= 19.3 || h < 1));
+    const place = this.stage.viewPlace;
+    sound.scene({ place, outdoor: isOutdoor(place), hour: h, weather: this.clock.weather(), season: this.clock.season(), gather, open: isOpen(place, h) });
   }
+
+  /** "next festival in N days" for the clock sheet */
+  nextFestival() { return nextFestival(this.clock.date()); }
 
   readClock(): ClockView {
     const c = this.clock, d = c.date();
@@ -659,6 +761,7 @@ export class Game {
     this.applyTheme();
     this.stage.applyBudget(budgetFor(this.doc.settings));
     this.stage.setReducedMotion(this.reducedMotion());
+    if (patch.sound) sound.setVolumes(patch.sound);
     this.save();
   }
 

@@ -16,6 +16,7 @@ const MODES: [CamMode, string, string, string][] = [
   ['auto', '導播', '自動在夥伴之間切換，看大家在做什麼', 'M4 7h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM16 10.5l5-3v9l-5-3'],
 ];
 const DOOR_IN = 'M5 20V5.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1V20M3 20h18M13 12.5h.01M19 9l2 3-2 3';
+const CAMERA = 'M4 8.5a1.5 1.5 0 0 1 1.5-1.5h2.2l1.4-2h5.8l1.4 2h2.2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM12 16.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z';
 const DOOR_OUT = 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM8 13c1-2 2.5-3 4-3s3 1 4 3M10 8.5h.01M14 8.5h.01';
 
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>;
@@ -37,8 +38,13 @@ export function CamBar() {
           <Icon d={inside || town ? DOOR_OUT : DOOR_IN} />
           <span>{inside ? '戶外' : town ? '小島' : '屋內'}</span>
         </button>
+        <button class="round-btn" onClick={() => void game.photo()} aria-label="拍照">
+          <Icon d={CAMERA} />
+          <span>拍照</span>
+        </button>
         <QuickBag />
       </div>
+      {game.flash.value > 0 && <div key={game.flash.value} class="flash" aria-hidden="true" />}
       {(inside || town) && <div class="place-tag">{LOC.get(v.place)!.name}</div>}
       {open && (
         <div class="cam-pop" role="menu" onClick={() => setOpen(false)}>

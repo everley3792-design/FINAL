@@ -67,6 +67,17 @@ export const dotTex = () =>
     c.fill();
   });
 
+/** a bright core with a soft rim (firework sparks) */
+export const sparkTex = () =>
+  canvasTex('spark', 16, 16, (c) => {
+    const g = c.createRadialGradient(8, 8, 0, 8, 8, 8);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.3, 'rgba(255,255,255,.9)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 16, 16);
+  });
+
 export const streakTex = () =>
   canvasTex('streak', 2, 24, (c) => {
     const g = c.createLinearGradient(0, 0, 0, 24);
@@ -74,4 +85,36 @@ export const streakTex = () =>
     g.addColorStop(1, 'rgba(255,255,255,.9)');
     c.fillStyle = g;
     c.fillRect(0, 0, 2, 24);
+  });
+
+/** ambient critters (P10) — white so they can be tinted */
+export const wingTex = () =>
+  canvasTex('wing', 24, 18, (c) => {
+    c.fillStyle = '#fff';
+    c.beginPath(); c.ellipse(7, 6, 6.5, 5.5, -0.5, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(17, 6, 6.5, 5.5, 0.5, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(8, 13, 4, 3.5, 0.3, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(16, 13, 4, 3.5, -0.3, 0, Math.PI * 2); c.fill();
+    c.fillStyle = 'rgba(60,40,40,.85)';
+    c.fillRect(11.2, 3, 1.6, 13);
+  });
+
+export const leafTex = () =>
+  canvasTex('leaf', 14, 8, (c) => {
+    c.fillStyle = '#fff';
+    c.beginPath(); c.ellipse(7, 4, 6.5, 3.4, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,.18)'; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(1, 4); c.lineTo(13, 4); c.stroke();
+  });
+
+export const petalTex = () =>
+  canvasTex('petal', 10, 9, (c) => {
+    c.fillStyle = '#fff';
+    c.beginPath(); c.moveTo(5, 9); c.bezierCurveTo(-1, 5, 1, 0, 5, 2); c.bezierCurveTo(9, 0, 11, 5, 5, 9); c.fill();
+  });
+
+export const birdTex = () =>
+  canvasTex('bird', 22, 10, (c) => {
+    c.strokeStyle = '#fff'; c.lineWidth = 2.2; c.lineCap = 'round'; c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(1.5, 2.5); c.quadraticCurveTo(6, 1, 11, 7); c.quadraticCurveTo(16, 1, 20.5, 2.5); c.stroke();
   });

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { game } from '../game';
+import { DEFAULT_VOLUMES, type Volumes } from '../audio/sound';
 import { Sheet } from './Sheet';
 import type { Weather, Season } from '../core/clock';
 import type { Settings } from '../core/save';
@@ -161,6 +162,7 @@ function ClockPanel() {
         <b>{cv.hm}</b>
         <span>{cv.date}・{cv.phase}</span>
       </div>
+      {(() => { const n = game.nextFestival(); return <p class="fest-next">{n.fest.icon} {n.days === 0 ? <>今天是<b>{n.fest.name}</b>！晚上 {n.fest.gather[0]}:00 廣場集合</> : <>距離<b>{n.fest.name}</b>還有 {n.days} 天</>}</p>; })()}
       <label class="field">
         <span>時刻</span>
         <input type="range" min={0} max={23.75} step={0.25} value={cv.hour}
@@ -230,6 +232,7 @@ function SettingsPanel({ st, onEditHome }: { st: Settings; onEditHome: () => voi
           </label>
         </>
       )}
+      <SoundField st={st} />
       <div class="field"><span>主題</span>
         <div class="seg">
           {([['system', '跟隨系統'], ['light', '淺色'], ['dark', '深色']] as const).map(([k, l]) => (
@@ -256,6 +259,12 @@ function SettingsPanel({ st, onEditHome }: { st: Settings; onEditHome: () => voi
           <button class={st.romance === false ? 'on' : ''} onClick={() => set({ romance: false })}>只當朋友</button>
         </div>
       </div>
+      <div class="field"><span>小劇場自動拍照</span>
+        <div class="seg">
+          <button class={st.autoPhoto !== false ? 'on' : ''} onClick={() => set({ autoPhoto: true })}>開</button>
+          <button class={st.autoPhoto === false ? 'on' : ''} onClick={() => set({ autoPhoto: false })}>關</button>
+        </div>
+      </div>
       {game.nativeState.value.available && <DesktopPetsField />}
       <div class="field"><span>家</span>
         <button class="btn ghost" onClick={onEditHome}>換房子或搬家</button>
@@ -264,6 +273,27 @@ function SettingsPanel({ st, onEditHome }: { st: Settings; onEditHome: () => voi
         <button class="btn ghost" onClick={() => game.guideReplay()}>重播新手引導</button>
       </div>
       <BackupField />
+    </div>
+  );
+}
+
+/** Three volume sliders: heard live while dragging, saved on release. */
+function SoundField({ st }: { st: Settings }) {
+  const v = st.sound ?? DEFAULT_VOLUMES;
+  const rows: [keyof Volumes, string][] = [['master', '主音量'], ['sfx', '音效'], ['amb', '環境音']];
+  const val = (e: Event) => +(e.currentTarget as HTMLInputElement).value;
+  return (
+    <div class="field sound"><span>聲音</span>
+      {rows.map(([k, l]) => (
+        <label key={k} class="vol">
+          <em>{l}</em>
+          <input type="range" min={0} max={1} step={0.05} value={v[k]} aria-label={l}
+            onInput={(e) => game.sound.setVolumes({ ...v, [k]: val(e) })}
+            onChange={(e) => { game.updateSettings({ sound: { ...v, [k]: val(e) } }); if (k !== 'amb') game.sound.play('coin', { gain: 0.6 }); }} />
+          <b>{v[k] === 0 ? '靜音' : Math.round(v[k] * 100)}</b>
+        </label>
+      ))}
+      <p class="hint">所有聲音都是即時合成的：鳥叫、海浪、雨、蟲鳴、咖啡館、節慶太鼓……依地點、時間與天氣變化。</p>
     </div>
   );
 }

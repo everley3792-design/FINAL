@@ -104,7 +104,7 @@ const target = await G((id) => {
   return id;
 }, ids[1]);
 await page.waitForTimeout(900);
-const pt = await G((id) => { const g = window.OCS, a = g.stage.actors.find((x) => x.rec.id === id); return g.stage.toScreen(a.x, a.y - 40); }, target);
+const pt = await G((id) => { const g = window.OCS, a = g.stage.actors.find((x) => x.rec.id === id); const p = g.stage.toScreen(a.x, a.y - 40); return { ...p, under: g.stage.pickActor(p.x, p.y)?.rec.id }; }, target);
 const cell = await page.locator('.bag-cell[aria-label^="草莓小蛋糕"]').boundingBox();
 await page.mouse.move(cell.x + cell.width / 2, cell.y + cell.height / 2);
 await page.mouse.down();
@@ -112,7 +112,8 @@ await page.mouse.move(cell.x - 40, cell.y - 40, { steps: 4 });
 await page.mouse.move(pt.x, pt.y, { steps: 10 });
 await page.screenshot({ path: path.join(out, 'p9-drag.png') });
 await page.mouse.up();
-const g2 = await G((id) => ({ n: window.OCS.sim.doc.stuff.bag.cake ?? 0, t: window.OCS.sim.doc.chars[id].likesFound?.cake }), target);
+// whoever is in front at the drop point receives it (someone may be standing in front of the one aimed at)
+const g2 = await G((id) => ({ n: window.OCS.sim.doc.stuff.bag.cake ?? 0, t: window.OCS.sim.doc.chars[id]?.likesFound?.cake }), pt.under ?? target);
 check('dragging a thing onto a character gives it to them', g2.n === 0 && g2.t !== undefined, JSON.stringify(g2));
 await G(() => { for (const a of window.OCS.stage.actors) window.OCS.sim.held.delete(a.rec.id); });
 
@@ -144,6 +145,50 @@ const wage = await G((id) => {
 }, ids[0]);
 check('a day of work pays once, never twice', wage >= 90 && wage < 180, `+${wage}`);
 await G(() => { window.OCS.statusOf.value = null; });
+
+// ---- photos: the camera button stores a picture and an album entry; the album shows it
+await page.click('.round-btn[aria-label="拍照"]');
+await page.waitForFunction(() => (window.OCS.sim.doc.album?.length ?? 0) >= 1, null, { timeout: 8000 }).catch(() => {});
+const ph = await G(async () => { const g = window.OCS; const p = g.sim.doc.album?.[0]; const b = p && await g.photoBlob(p.id); return { n: g.sim.doc.album?.length ?? 0, size: b?.size ?? 0, type: b?.type }; });
+check('the camera button takes a photo into the album (JPEG in the asset store)', ph.n === 1 && ph.size > 5000 && ph.type === 'image/jpeg', JSON.stringify(ph));
+await page.click('.nav-btn:has-text("日常")');
+await page.click('.daily-seg button:has-text("相簿")');
+await page.waitForSelector('.ph-thumb img');
+await page.click('.ph-thumb');
+await page.waitForSelector('.ph-view img');
+await page.fill('.ph-meta input', '第一張照片');
+await page.locator('.ph-meta input').blur();
+await page.click('.ph-meta button:has-text("加入最愛")');
+const meta = await G(() => window.OCS.sim.doc.album[0]);
+check('a photo can be captioned and marked favourite', meta.cap === '第一張照片' && meta.fav === true, JSON.stringify({ cap: meta.cap, fav: meta.fav }));
+await page.screenshot({ path: path.join(out, 'p9-photo.png') });
+await G(() => window.OCS.back());
+check('the back button closes the photo, not the album behind it', (await page.locator('.ph-view').count()) === 0 && (await page.locator('.ph-grid').count()) === 1);
+await page.click('.ph-thumb');
+await page.waitForSelector('.ph-view img');
+await page.click('.ph-meta button:has-text("刪除")');
+check('deleting asks first', (await G(() => window.OCS.sim.doc.album.length)) === 1 && await page.locator('button:has-text("確定刪除？")').count() === 1);
+await page.click('button:has-text("確定刪除？")');
+await page.waitForTimeout(300);
+const gone = await G(async () => { const g = window.OCS; return { n: g.sim.doc.album.length, blob: !!(await g.photoBlob(window.__lastPh ?? '')) }; });
+check('…and then removes the photo', gone.n === 0, JSON.stringify(gone));
+await G(() => window.dispatchEvent(new Event('ocs:back', { cancelable: true })));
+
+// ---- a festival night: the plaza is dressed, fireworks go up, everyone gathers, the board offers the festival quest
+await G(() => { const g = window.OCS; const d = g.clock.date(); d.setMonth(6, 20); d.setHours(20, 10, 0, 0); g.clock.s.anchorGame = d.getTime(); g.clock.s.anchorReal = Date.now(); g.setWeather('clear'); g.touchClock?.(); });
+await page.waitForTimeout(1500);
+const fest = await G(() => { const g = window.OCS; return { f: g.festival()?.id, deco: g.stage.festival?.id, quest: g.quests().fest.map((q) => q.def.id) }; });
+check('on 7/20 it is 夏日祭: the stage dresses for it and the festival quest is on the board', fest.f === 'summer' && fest.deco === 'summer' && fest.quest.includes('summer'), JSON.stringify(fest));
+await G(() => { const g = window.OCS; g.stage.setCamMode('free'); g.stage.setView('plaza'); });
+await page.waitForTimeout(3500);
+const sparks = await G(() => window.OCS.stage.sparks);
+check('fireworks burst in the night sky', sparks > 0, `sparks=${sparks}`);
+await page.screenshot({ path: path.join(out, 'p9-festival.png') });
+// going (the sim has started them on it, or it's what they want next) — once there, repetition makes them mingle instead
+const gath = await G(() => { const g = window.OCS; return g.stage.actors.map((a) => { const id = a.rec.id; return (g.sim.recent.get(id) ?? []).includes('fest_gather') || g.sim.choices(id).slice(0, 3).some((c) => c.act.id === 'fest_gather'); }); });
+check('the evening gathering is what most of them want to do', gath.filter(Boolean).length > gath.length / 2, JSON.stringify(gath));
+const attended = await G(() => Object.keys(window.OCS.sim.doc.tally.seen).filter((k) => k.startsWith('fest:')));
+check('being there on the day counts as attending', attended.includes('fest:summer'), attended.join(','));
 
 console.log(ok.map(([n, p, i]) => `${p ? 'PASS' : 'FAIL'}  ${n}${i ? `  (${i})` : ''}`).join('\n'));
 console.log(errors.length ? 'PAGE ERRORS:\n' + errors.join('\n') : 'no page errors');

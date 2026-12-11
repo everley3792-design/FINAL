@@ -22,6 +22,9 @@ export interface WorldView {
   dow?: number;
   /** game day index */
   day?: number;
+  /** today's festival and whether the evening gathering is on (P9) */
+  fest?: string | null;
+  gather?: boolean;
 }
 
 export type Social = 'chat' | 'play' | 'care' | 'share' | 'makeup';
@@ -114,6 +117,10 @@ export const ACTIONS: ActionDef[] = [
   { id: 'hum', label: '哼歌', at: 'here', body: 'wave', secs: [3, 5], gain: { fun: 0.15 }, tags: ['perform'],
     emotes: ['🎵', '🎶'], narr: ['{a}一邊走一邊哼著自己編的歌。'] },
   // ---- social (partner)
+  // ---- festivals (P9): the evening gathering at the plaza
+  { id: 'fest_gather', label: '去廣場過節', at: 'plaza.fountain', body: 'idle', face: 'happy', secs: [40, 60], gain: { social: 0.35, fun: 0.35, curiosity: 0.1 }, tags: ['festival', 'social', 'together'],
+    when: (w) => !!w.gather, emotes: ['🎉', '🏮', '✨', '🎶'], importance: 0.3,
+    narr: ['{a}到廣場和大家一起過節，到處都是燈和笑聲。', '{a}在廣場的燈下逛來逛去，什麼都想看看。'], sfx: ['咚咚鏘', '哇——'] },
   { id: 'chat', label: '聊天', at: 'partner', body: 'idle', secs: [9, 15], gain: { social: 0.45, fun: 0.1 }, tags: ['social'], social: 'chat',
     emotes: ['💬', '😄', '❓', '🍰', '🌸', '😂'],
     narr: ['{a}和{b}聊了好久，從早餐聊到星座。', '{a}跟{b}分享了今天發現的事。', '{a}和{b}聊到一半一起笑了出來。'], sfx: ['嘰嘰喳喳'] },

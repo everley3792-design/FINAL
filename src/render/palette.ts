@@ -17,14 +17,14 @@ export interface Grade {
 
 // keyframes by hour
 const K: [number, Grade][] = [
-  [0, { skyTop: 0x1b2340, skyBottom: 0x3a4468, ambient: 0x4a5688, ambientAlpha: 0.55, sunAlpha: 0, moonAlpha: 1, starAlpha: 1, water: 0x2e4a6b }],
+  [0, { skyTop: 0x1b2340, skyBottom: 0x3a4468, ambient: 0x46528a, ambientAlpha: 0.66, sunAlpha: 0, moonAlpha: 1, starAlpha: 1, water: 0x2e4a6b }],
   [5.5, { skyTop: 0x5a6a9a, skyBottom: 0xf2b9a0, ambient: 0x9a8fb8, ambientAlpha: 0.3, sunAlpha: 0.3, moonAlpha: 0.3, starAlpha: 0.2, water: 0x6d8fb0 }],
   [8, { skyTop: 0x9fd3ec, skyBottom: 0xe8f4ef, ambient: 0xffffff, ambientAlpha: 0, sunAlpha: 1, moonAlpha: 0, starAlpha: 0, water: 0x7cc3d9 }],
   [13, { skyTop: 0x8ccbe8, skyBottom: 0xe4f3f0, ambient: 0xffffff, ambientAlpha: 0, sunAlpha: 1, moonAlpha: 0, starAlpha: 0, water: 0x74bfd8 }],
   [17.5, { skyTop: 0x9fb7dc, skyBottom: 0xf6d4b0, ambient: 0xffe2c4, ambientAlpha: 0.18, sunAlpha: 1, moonAlpha: 0, starAlpha: 0, water: 0x86b4cc }],
   [19, { skyTop: 0x6b6fa8, skyBottom: 0xf1a98e, ambient: 0xc79aa6, ambientAlpha: 0.32, sunAlpha: 0.4, moonAlpha: 0.2, starAlpha: 0.2, water: 0x6f88ae }],
-  [20.5, { skyTop: 0x2a3158, skyBottom: 0x55608e, ambient: 0x56629a, ambientAlpha: 0.5, sunAlpha: 0, moonAlpha: 1, starAlpha: 0.8, water: 0x34507a }],
-  [24, { skyTop: 0x1b2340, skyBottom: 0x3a4468, ambient: 0x4a5688, ambientAlpha: 0.55, sunAlpha: 0, moonAlpha: 1, starAlpha: 1, water: 0x2e4a6b }],
+  [20.5, { skyTop: 0x2a3158, skyBottom: 0x55608e, ambient: 0x515e98, ambientAlpha: 0.6, sunAlpha: 0, moonAlpha: 1, starAlpha: 0.8, water: 0x34507a }],
+  [24, { skyTop: 0x1b2340, skyBottom: 0x3a4468, ambient: 0x46528a, ambientAlpha: 0.66, sunAlpha: 0, moonAlpha: 1, starAlpha: 1, water: 0x2e4a6b }],
 ];
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;

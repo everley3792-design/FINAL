@@ -36,6 +36,8 @@ export interface EventWhen {
   fam?: number;
   /** these events must have happened before (to this character, any time) */
   prereq?: string[];
+  /** only on these festival days (newyear, spring, summer, moon, harvest, winter) */
+  fest?: string[];
   /** only for this character id (player-made habits) */
   who?: string;
 }
@@ -127,7 +129,7 @@ export function check(e: any, known?: Set<string>): string[] {
     if (typeof w !== 'object' || !w) out.push('when 必須是物件');
     else {
       if (w.hours !== undefined && !(Array.isArray(w.hours) && w.hours.length === 2 && w.hours.every((h: unknown) => isNum(h, 0, 24)))) out.push('when.hours 必須是 [0–24, 0–24]');
-      for (const k of ['weather', 'season', 'place', 'traits', 'notTraits', 'prereq'] as const) if (w[k] !== undefined && !(Array.isArray(w[k]) && w[k].every((x: unknown) => isStr(x, 48)))) out.push(`when.${k} 必須是字串陣列`);
+      for (const k of ['weather', 'season', 'place', 'traits', 'notTraits', 'prereq', 'fest'] as const) if (w[k] !== undefined && !(Array.isArray(w[k]) && w[k].every((x: unknown) => isStr(x, 48)))) out.push(`when.${k} 必須是字串陣列`);
       if (w.emo !== undefined && !(Array.isArray(w.emo) && w.emo.every((x: string) => EMO_SET.has(x)))) out.push('when.emo 有不認得的情緒');
       if (w.rel !== undefined && !(Array.isArray(w.rel) && w.rel.every((x: string) => REL_SET.has(x)))) out.push('when.rel 有不認得的關係');
       if (w.rel !== undefined && e.cast !== 2) out.push('when.rel 只用於 cast 2');

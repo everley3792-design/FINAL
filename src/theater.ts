@@ -21,6 +21,10 @@ interface Host {
   camera(target: { x: number; y: number; z: number; place: Actor['place'] } | null): void;
   reduced(): boolean;
   rand(): number;
+  /** the climax of a scene: a good moment for a photo */
+  snap?: (title: string, ids: string[]) => void;
+  /** a scene begins (a little chime) */
+  cue?: () => void;
 }
 
 interface Running {
@@ -34,6 +38,7 @@ interface Running {
   mid: { x: number; y: number };
   zoom: number;
   names: { a: string; b: string; na: string; nb: string };
+  snapped?: boolean;
 }
 
 export class Theater {
@@ -68,6 +73,7 @@ export class Theater {
     }
     if (r.phase === 'play') {
       while (r.next < r.s.beats.length && r.s.beats[r.next].t <= r.t) this.beat(r.s.beats[r.next++]);
+      if (!r.snapped && r.t >= r.s.len * 0.62) { r.snapped = true; this.host.snap?.(r.s.title, [r.a.rec.id, r.b.rec.id]); }
       if (r.t >= r.s.len) this.finish();
     }
   }
@@ -88,6 +94,7 @@ export class Theater {
     const left = a.x <= b.x ? a : b, right = left === a ? b : a;
     const mid = this.findStage(left, right, half);
     this.host.hold([a, b, ...guests].map((x) => x.rec.id), true);
+    this.host.cue?.();
     for (const [x, tx] of [[left, mid.x - half], [right, mid.x + half]] as const) {
       x.plan(clearPath(x.x, x.y, tx, mid.y, x.place) ? [{ k: 'walk', x: tx, y: mid.y }] : []);
     }

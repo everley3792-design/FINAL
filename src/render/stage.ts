@@ -20,8 +20,11 @@ import { Application, Container, Graphics, Rectangle, Sprite, Texture } from 'pi
 import type { GameClock, Weather } from '../core/clock';
 import type { RenderBudget } from '../core/quality';
 import { gradeAt, lerpColor, type Grade } from './palette';
-import { cloudTex, dotTex, glowTex, rampTex, streakTex } from './textures';
+import { cloudTex, dotTex, glowTex, rampTex, sparkTex, streakTex } from './textures';
 import { decorate } from './scene';
+import { buildFestDeco, Fireworks, glowFestDeco, type FestDeco } from './festive';
+import { Critters } from './critters';
+import type { FestDef } from '../econ/festivals';
 import { FURN_KEYS, furn, type FurnKey } from '../world/furniture';
 import type { LifeDoc } from '../sim/life';
 import { buildHouse, buildInterior, buildOutdoor, buildTown, DEFAULT_HOME, houseGeometry, houseScale, type HouseView, type Interior, type Outdoor, type SceneItem, type Town } from './scene';
@@ -94,6 +97,17 @@ export class Stage {
   /** Screen-space overlay (speech bubbles, markers): not zoomed, not tinted. */
   overlay = new Container();
   private particles: Particle[] = [];
+  /** P9 festivals: plaza dressing + night fireworks */
+  private fest: FestDef | null = null;
+  private festDeco: FestDeco | null = null;
+  private fireworks!: Fireworks;
+  /** butterflies, fireflies, leaves, birds (P10) */
+  critters = new Critters();
+  private proj = (x: number, y: number) => this.toScreen(x, y);
+  private unproj = (x: number, y: number) => this.toWorld(x, y);
+  /** a firework burst at screen x (0…1) — for the boom */
+  onFirework?: (x: number) => void;
+  private fireOn = false;
   private grade?: Grade;
   private budget!: RenderBudget;
   private weather: Weather = 'clear';
@@ -189,6 +203,8 @@ export class Stage {
       this.clouds.push({ s, v: 4 + hash01(i * 11) * 6 });
       this.sky.addChild(s);
     }
+    this.fireworks = new Fireworks(sparkTex());
+    this.fireworks.onBurst = (x) => this.onFirework?.(x / Math.max(1, this.app.screen.width));
 
     // texture resolution: fit scale × the zoom we want to stay crisp at × dpr
     const zq = this.budget.resolution >= 1 ? 2.2 : this.budget.resolution >= 0.85 ? 1.6 : 1.1;
@@ -233,7 +249,7 @@ export class Stage {
     this.curtain = new Sprite(W);
     this.curtain.tint = 0x2a211a;
     this.curtain.alpha = 0;
-    this.app.stage.addChild(this.sky, po.root, ph.root, ...Object.values(town).map((p) => p.root), this.ambient, this.fx, this.overlay, this.curtain);
+    this.app.stage.addChild(this.sky, po.root, ph.root, ...Object.values(town).map((p) => p.root), this.ambient, this.critters.root, this.fireworks.root, this.fx, this.overlay, this.curtain);
   }
 
   /**
@@ -569,6 +585,23 @@ export class Stage {
     return p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h;
   }
 
+  /** Festival day (or null) and whether it's fireworks time now. Cheap to call every second. */
+  setFestival(f: FestDef | null, fireworks: boolean) {
+    this.fireOn = !!f?.fireworks && fireworks;
+    if (f) this.fireworks.setColors(f.colors);
+    if (f?.id === this.fest?.id) return;
+    this.fest = f;
+    if (this.festDeco) { for (const p of this.festDeco.parts) p.destroy({ children: true }); this.festDeco = null; }
+    if (f) void this.loadPlace('plaza').then(() => {
+      if (this.fest !== f || this.festDeco) return;
+      this.festDeco = buildFestDeco(f);
+      this.planes.plaza.world.addChild(...this.festDeco.parts);
+    });
+  }
+  get festival() { return this.fest; }
+  /** live firework sparks (tests) */
+  get sparks() { return this.fireworks.active; }
+
   setWeather(w: Weather, force = false) {
     if (w === this.weather && !force) return;
     this.weather = w;
@@ -659,6 +692,13 @@ export class Stage {
       if (out) for (const cl of this.clouds) { cl.s.x += cl.v * dt; if (cl.s.x > W + 140) cl.s.x = -140; }
       for (const it of this.planes[this.viewPlace].items) it.anim?.(this.t, dusk);
     }
+    if (this.festDeco && this.viewPlace === 'plaza') glowFestDeco(this.festDeco, dusk, this.t);
+    this.critters.update(dt, {
+      place: this.viewPlace, outdoor: out, hour, season: this.clock.season(), weather: this.weather, dusk,
+      amount: amb && !this.pendingView ? this.budget.particles : 0, W, H, proj: this.proj, unproj: this.unproj, px: this.planes[this.viewPlace].root.scale.x,
+    });
+    this.fireworks.root.visible = out;
+    this.fireworks.update(dt, W, H, this.fireOn && out && !this.reduced && this.weather !== 'rain' && this.weather !== 'storm', this.budget.particles);
     if (out) {
       for (const p of this.particles) {
         p.s.x += p.vx * dt;

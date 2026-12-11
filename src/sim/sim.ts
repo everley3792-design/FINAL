@@ -29,7 +29,7 @@ import { age, defOf, furn, isDirty, keyOfSpot, tidyUp, wear } from '../world/fur
 import { canMake, cook, CROP, eatDish, gain, has, ITEM, rainOn, roll, stuff, take, tend } from './items';
 import { CRAFTS, GOOD } from '../econ/goods';
 import { pickWish, WISH_DAYS } from '../econ/gifts';
-import { festivalOn } from '../econ/festivals';
+import { festivalOn, gathering } from '../econ/festivals';
 import { see, track } from '../econ/tally';
 import { gainMul, learn, lv, SKILL, xpOf } from '../econ/skills';
 import { JOB } from '../econ/jobs';
@@ -140,7 +140,7 @@ export class Sim {
   eventCtx(o: { at?: number; hour?: number; note?: string; placeOf?: (id: string) => Place; free?: (id: string) => boolean } = {}): EventCtx {
     const at = o.at ?? this.clock.now();
     return {
-      doc: this.doc, now: at, hour: o.hour ?? this.clock.hour(), weather: this.clock.weather(at), season: this.clock.season(), rand: this.rand,
+      doc: this.doc, now: at, hour: o.hour ?? this.clock.hour(), weather: this.clock.weather(at), season: this.clock.season(), fest: festivalOn(new Date(at))?.id ?? null, rand: this.rand,
       name: (id) => this.name(id),
       journal: (e) => this.journal(e),
       placeOf: o.placeOf ?? ((id) => this.actors().find((x) => x.rec.id === id)?.place ?? 'out'),
@@ -192,7 +192,8 @@ export class Sim {
 
   world(): WorldView {
     const hour = this.clock.hour();
-    return { hour, weather: this.clock.weather(), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: this.clock.date().getDay(), day: this.clock.dayIndex() };
+    const f = festivalOn(this.clock.date());
+    return { hour, weather: this.clock.weather(), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: this.clock.date().getDay(), day: this.clock.dayIndex(), fest: f?.id ?? null, gather: gathering(f, hour) };
   }
 
   // ---------------------------------------------------------------- tick
@@ -744,11 +745,13 @@ export class Sim {
       const ctx = this.social(note, at);
       this.doc.lastTick = at; // brain recency checks read the doc's clock
       if (nights.includes(s)) dailySocial(ctx, ids);
-      const w: WorldView = { hour, weather: 'clear', season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: new Date(at).getDay(), day: dayOf(at) };
+      const fd = festivalOn(new Date(at));
+      const w: WorldView = { hour, weather: 'clear', season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: new Date(at).getDay(), day: dayOf(at), fest: fd?.id ?? null, gather: gathering(fd, hour) };
       const busy = new Set<string>();
       // where each one was this step: mostly home or the island, sometimes out in town (if it's open)
       const spot = (): Place => {
         const r = this.rand();
+        if (w.gather && r < 0.7) return 'plaza'; // festival night: everyone's at the plaza
         if (r >= (hour >= 7 && hour < 19 ? 0.65 : 0.25)) return 'home';
         if (r < 0.2 && hour >= 8 && hour < 21) { const t = TOWN_PLACES.filter((p) => isOpen(p, hour)); return t[Math.floor(this.rand() * t.length)]; }
         return 'out';

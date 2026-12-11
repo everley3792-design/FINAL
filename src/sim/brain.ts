@@ -87,6 +87,8 @@ function personal(self: Agent, a: ActionDef): number {
 function chores(doc: LifeDoc, a: ActionDef, w: WorldView): number {
   // a shift waiting: they go to work (req already checked it's theirs, today, on hours)
   if (a.req && a.tags.includes('job')) return 1;
+  // festival night: everybody wants to be at the plaza
+  if (a.tags.includes('festival')) return 3;
   // furniture: broken things can't be used, dirty ones are less inviting, mess calls for tidying
   if (doc.furn) {
     const k = keyOfSpot(a.at);
@@ -120,7 +122,8 @@ function context(self: Agent, a: ActionDef, w: WorldView): number {
     return c.needs.energy < 0.15 ? 0.6 : 0;
   }
   let m = 1;
-  if (bed) m *= a.tags.includes('stars') && (tr.includes('stargazer') || tr.includes('nightowl')) ? 0.6 : 0.08;
+  // nobody goes to bed early on a festival night
+  if (bed && !a.tags.includes('festival')) m *= a.tags.includes('stars') && (tr.includes('stargazer') || tr.includes('nightowl')) ? 0.6 : 0.08;
   if (c.ill) {
     if (a.tags.some((t) => t === 'play' || t === 'explore' || t === 'exercise')) m *= 0.15;
     if (a.tags.includes('rest') || a.tags.includes('home')) m *= 1.8;
@@ -219,6 +222,13 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
       const sc = s * m * distanceFactor(self, o.x, o.y, o.place) * (0.85 + rand() * 0.3);
       if (sc > 0.001) out.push({ act: a, partner: o.id, score: sc });
     }
+  }
+  // a shift is a commitment, not a whim: it keeps pace with whatever else tempts them
+  // (the responsible nearly always go, the carefree sometimes don't) unless a need is pressing
+  const job = out.find((x) => x.act.req && x.act.tags.includes('job'));
+  if (job && Math.min(...Object.values(c.needs)) >= 0.18) {
+    const best = out.reduce((m, x) => (x === job ? m : Math.max(m, x.score)), 0);
+    job.score = Math.max(job.score, best * (0.72 + 0.33 * c.pers.dims.responsible) * (0.9 + rand() * 0.2));
   }
   return out.sort((x, y) => y.score - x.score);
 }

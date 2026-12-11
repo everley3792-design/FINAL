@@ -8,8 +8,9 @@ import { MOODS } from './moods';
 import { checkPack, type EventDef, type Problem } from './schema';
 import { SPECIAL } from './special';
 import { PLACE_EVENTS } from './places';
+import { FEST_EVENTS } from './festivals';
 
-export const BUILTIN: EventDef[] = [...DAILY, ...SPECIAL, ...INTERACTIONS, ...MOODS, ...PLACE_EVENTS];
+export const BUILTIN: EventDef[] = [...DAILY, ...SPECIAL, ...INTERACTIONS, ...MOODS, ...PLACE_EVENTS, ...FEST_EVENTS];
 export const BUILTIN_IDS = new Set(BUILTIN.map((e) => e.id));
 
 export class EventBook {

@@ -25,6 +25,8 @@ export interface EventCtx {
   hour: number;
   weather: string;
   season: string;
+  /** today's festival, if any */
+  fest?: string | null;
   rand: () => number;
   name: (id: string) => string;
   journal: (e: JournalEntry) => void;
@@ -57,6 +59,7 @@ export function eligible(ev: EventDef, ctx: EventCtx, a: string, b?: string): bo
   if (w.hours && !inHours(ctx.hour, w.hours)) return false;
   if (w.weather && !w.weather.includes(ctx.weather)) return false;
   if (w.season && !w.season.includes(ctx.season)) return false;
+  if (w.fest && !(ctx.fest && w.fest.includes(ctx.fest))) return false;
   if (w.place && !placeMatches(w.place, ctx.placeOf(a))) return false;
   if (w.traits && !w.traits.some((t) => c.pers.traits.includes(t))) return false;
   if (w.notTraits && w.notTraits.some((t) => c.pers.traits.includes(t))) return false;

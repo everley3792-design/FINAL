@@ -27,7 +27,7 @@ export function Line({ e, onFav }: { e: JournalEntry; onFav?: () => void }) {
           {e.text}
           {e.sfx && <span class="sfx">{e.sfx}</span>}
         </p>
-        {(e.cmt || e.dur) && (
+        {(!!e.cmt || !!e.dur) && (
           <p class="cmt">
             {e.cmt && <span>——{e.cmt}</span>}
             {e.dur ? <span class="dur">{e.dur >= 60 ? `${Math.floor(e.dur / 60)} 小時${e.dur % 60 ? ` ${e.dur % 60} 分` : ''}` : `${e.dur} 分鐘`}</span> : null}
