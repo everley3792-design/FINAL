@@ -6,6 +6,7 @@
  *   × time / weather / sleep window / illness              (context)
  *   × relationship (social)                                (who's around)
  *   × distance falloff × repeat penalty × habit            (practicality)
+ *   × mind: goal pull, today's plan, taste, boredom, novelty (mind.ts)
  *   × jitter 0.85–1.15
  *
  * then picks among the top three weighted by score² — characters are
@@ -21,6 +22,7 @@ import { avoids, stateOf } from './social';
 import { canMake, CROPS, growth, RECIPES } from './items';
 import { CRAFTS } from '../econ/goods';
 import { FURN_KEYS, isDirty, keyOfSpot } from '../world/furniture';
+import { drive } from './mind';
 
 export interface Agent {
   id: string;
@@ -158,6 +160,8 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
     if (a.req && !a.req(c, w)) continue;
     const spot = a.at !== 'wander' && a.at !== 'here' && a.at !== 'partner' ? SPOT.get(a.at) : null;
     if (spot && !isOpen(spot.place, w.hour)) continue;
+    // a piece of decoration not in the room yet has nowhere to stand
+    if (spot && !spot.use.length) continue;
     let base = needValue(c, a);
     // a shift is a duty, not a need: the responsible feel it most
     if (a.req && a.tags.includes('job')) base = 1.1 + c.pers.dims.responsible * 1.1;
@@ -175,7 +179,7 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
         for (const o of others) if (o.id !== self.id && o.place === sp.place && avoids(doc, self.id, o.id) && Math.hypot(o.x - sp.use[0].x, o.y - sp.use[0].y) < 240) s *= 0.25;
       }
       else if (a.at === 'wander' && self.place === 'home') s *= 0.8;
-      out.push({ act: a, score: s * (0.85 + rand() * 0.3) });
+      out.push({ act: a, score: s * drive(c, a, w) * (0.85 + rand() * 0.3) });
       continue;
     }
 
@@ -219,7 +223,7 @@ export function scoreAll(self: Agent, others: Agent[], w: WorldView, doc: LifeDo
           // clingy characters seek their favourite person
           m *= 1 + c.pers.dims.clingy * Math.max(0, r.aff) * 0.8;
       }
-      const sc = s * m * distanceFactor(self, o.x, o.y, o.place) * (0.85 + rand() * 0.3);
+      const sc = s * m * drive(c, a, w, o.id) * distanceFactor(self, o.x, o.y, o.place) * (0.85 + rand() * 0.3);
       if (sc > 0.001) out.push({ act: a, partner: o.id, score: sc });
     }
   }

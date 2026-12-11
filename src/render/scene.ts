@@ -20,6 +20,9 @@ import { FURN, type FurnKey } from '../world/furniture';
 import { LAND, OBSTACLES, persp, walkable, X, Y, GRASS_POLY, type Place } from '../world/space';
 import { HOUSE, HOUSE_ANCHOR, HOUSE_K, HOUSES, themed, type HomeState, type HouseKind } from '../world/houses';
 import { roomOf, type RoomLayout, type RoomWall } from '../world/rooms';
+import { arrange, decoTheme, roomLook, STARTER, type RoomLook, type SlotId } from '../world/decor';
+import { ART_TABLE_DEFAULT } from '../world/decorart';
+import { applyDecoSpots } from '../world/spots';
 import { SPOT, type SpotId } from '../world/spots';
 import { Text } from 'pixi.js';
 import { BACKDROP, PROP, roomSvg } from './locart';
@@ -372,8 +375,74 @@ export const DEFAULT_HOME: HomeState = { kind: 'cottage', x: X(0.17) + 0, y: Y(0
 
 // ---------------------------------------------------------------- interior
 
+
+// ---------------------------------------------------------------- finishes (V2)
+// All drawn in the cottage palette; `themed()` recolours them into the
+// house theme with the placed wallpaper / flooring / rug laid over it.
+
+function wallPattern(p: RoomLook['wall']): string {
+  const A = '#E7CDB0', B = '#E9D3B9';
+  switch (p) {
+    case 'stripes': return `<pattern id="wp" width="60" height="60" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="24" height="60" fill="${A}"/><rect x="38" y="0" width="5" height="60" fill="${B}"/></pattern>`;
+    case 'checks': return `<pattern id="wp" width="56" height="56" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="56" height="22" fill="${A}" opacity=".6"/><rect x="0" y="0" width="22" height="56" fill="${A}" opacity=".6"/><rect x="0" y="0" width="22" height="22" fill="${B}"/></pattern>`;
+    case 'stars': return `<pattern id="wp" width="96" height="96" patternUnits="userSpaceOnUse"><path d="M24 14L27 22L35 22L29 27L31 35L24 30L17 35L19 27L13 22L21 22Z" fill="${A}"/><path d="M72 62L74 67L79 67L75 70L76 75L72 72L68 75L69 70L65 67L70 67Z" fill="${A}"/><circle cx="70" cy="20" r="2.2" fill="${B}"/><circle cx="20" cy="70" r="1.8" fill="${B}"/><circle cx="48" cy="46" r="1.4" fill="${B}"/></pattern>`;
+    case 'leaves': return `<pattern id="wp" width="84" height="84" patternUnits="userSpaceOnUse"><path d="M20 40Q8 24 20 8Q32 24 20 40Z" fill="${A}"/><path d="M20 40V12" stroke="${B}" stroke-width="2"/><path d="M62 80Q50 64 62 48Q74 64 62 80Z" fill="${A}" transform="rotate(40 62 64)"/><path d="M62 80V52" stroke="${B}" stroke-width="2" transform="rotate(40 62 64)"/></pattern>`;
+    case 'diamonds': return `<pattern id="wp" width="60" height="80" patternUnits="userSpaceOnUse"><path d="M30 0L60 40L30 80L0 40Z" fill="none" stroke="${A}" stroke-width="5"/><path d="M30 30L37 40L30 50L23 40Z" fill="${B}"/></pattern>`;
+    case 'plain': return `<pattern id="wp" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 3H12M0 9H12" stroke="${A}" stroke-width="1.4"/><path d="M4 0V12" stroke="${B}" stroke-width="1"/></pattern>`;
+    default: return `<pattern id="wp" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="3.2" fill="${A}"/><circle cx="33" cy="33" r="3.2" fill="${B}"/></pattern>`;
+  }
+}
+
+/** row lines of the perspective floor: y of row edge i (0…10) and its half-width factor */
+const rowY = (i: number) => { const t = i / 10; return 1130 + 600 * (t * t * 0.6 + t * 0.4); };
+const xAt = (y: number, c: number) => { const f = (y - 1130) / 600, l = 200 - 105 * f, r = 800 + 105 * f; return l + ((r - l) * c) / 8; };
+
+function floorPattern(p: RoomLook['floor']): string {
+  const P = '#B88B62';
+  if (p === 'checker') {
+    const cells: string[] = [];
+    for (let i = 0; i < 10; i++) for (let c = 0; c < 8; c++) {
+      if ((i + c) % 2) continue;
+      const y0 = rowY(i), y1 = rowY(i + 1);
+      cells.push(`<path d="M${xAt(y0, c).toFixed(0)} ${y0.toFixed(0)}L${xAt(y0, c + 1).toFixed(0)} ${y0.toFixed(0)}L${xAt(y1, c + 1).toFixed(0)} ${y1.toFixed(0)}L${xAt(y1, c).toFixed(0)} ${y1.toFixed(0)}Z" fill="${P}"/>`);
+    }
+    return cells.join('');
+  }
+  if (p === 'carpet') {
+    const dots: string[] = [];
+    for (let i = 0; i < 90; i++) { const y = rowY((i * 7) % 10 + ((i * 0.37) % 1)), c = ((i * 3.7) % 8); dots.push(`<circle cx="${xAt(y, c).toFixed(0)}" cy="${y.toFixed(0)}" r="${2 + (i % 3)}" fill="${P}" opacity=".35"/>`); }
+    return dots.join('');
+  }
+  return `${Array.from({ length: 9 }, (_, i) => { const y = rowY(i + 1), f = (y - 1130) / 600; return `<path d="M${(200 - 105 * f).toFixed(0)} ${y.toFixed(0)}H${(800 + 105 * f).toFixed(0)}" stroke="${P}" stroke-width="2.4" opacity=".45"/>`; }).join('')}
+${Array.from({ length: 7 }, (_, i) => { const x0 = 200 + (i + 1) * 75, x1 = 95 + (i + 1) * 101.25; return `<path d="M${x0} 1130L${x1} 1730" stroke="${P}" stroke-width="2" opacity=".28"/>`; }).join('')}`;
+}
+
+function rugArt(p: RoomLook['rug'], rx: number, ry: number, rw: number): string {
+  const A = '#E7B9A8', B = '#F2CFC0', rh = rw * 0.37;
+  const clip = `<clipPath id="rugc"><ellipse cx="${rx}" cy="${ry}" rx="${rw}" ry="${rh.toFixed(0)}"/></clipPath>`;
+  switch (p) {
+    case 'stripes': return `<defs>${clip}</defs><ellipse cx="${rx}" cy="${ry}" rx="${rw}" ry="${rh.toFixed(0)}" fill="${A}"/>
+<g clip-path="url(#rugc)">${Array.from({ length: 7 }, (_, i) => `<rect x="${rx - rw}" y="${(ry - rh + (i * 2 + 1) * (rh / 7)).toFixed(0)}" width="${rw * 2}" height="${(rh / 7).toFixed(0)}" fill="${B}"/>`).join('')}</g>
+<ellipse cx="${rx}" cy="${ry}" rx="${rw - 6}" ry="${(rh - 4).toFixed(0)}" fill="none" stroke="${B}" stroke-width="4" opacity=".7"/>`;
+    case 'medallion': return `<ellipse cx="${rx}" cy="${ry}" rx="${rw}" ry="${rh.toFixed(0)}" fill="${A}"/>
+<ellipse cx="${rx}" cy="${ry}" rx="${rw - 18}" ry="${(rh - 10).toFixed(0)}" fill="none" stroke="${B}" stroke-width="7"/>
+<ellipse cx="${rx}" cy="${ry}" rx="${rw - 34}" ry="${(rh - 20).toFixed(0)}" fill="none" stroke="${B}" stroke-width="2" stroke-dasharray="6 8"/>
+${Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * Math.PI * 2; return `<ellipse cx="${(rx + Math.cos(a) * rw * 0.3).toFixed(0)}" cy="${(ry + Math.sin(a) * rh * 0.3).toFixed(0)}" rx="${(rw * 0.09).toFixed(0)}" ry="${(rh * 0.12).toFixed(0)}" fill="${B}"/>`; }).join('')}
+<ellipse cx="${rx}" cy="${ry}" rx="${(rw * 0.16).toFixed(0)}" ry="${(rh * 0.2).toFixed(0)}" fill="${B}"/><ellipse cx="${rx}" cy="${ry}" rx="${(rw * 0.07).toFixed(0)}" ry="${(rh * 0.09).toFixed(0)}" fill="${A}"/>`;
+    case 'rainbow': return ['#C7B5EC', '#B9CFDF', '#BFE3C0', '#F7DB98', '#F2B9B9'].map((c, i) => `<ellipse cx="${rx}" cy="${ry}" rx="${(rw * (1 - i * 0.18)).toFixed(0)}" ry="${(rh * (1 - i * 0.18)).toFixed(0)}" fill="${c}"/>`).join('') + `<ellipse cx="${rx}" cy="${ry}" rx="${(rw * 0.16).toFixed(0)}" ry="${(rh * 0.16).toFixed(0)}" fill="#FFF7EA"/>`;
+    case 'plaid': return `<defs>${clip}</defs><ellipse cx="${rx}" cy="${ry}" rx="${rw}" ry="${rh.toFixed(0)}" fill="${A}"/>
+<g clip-path="url(#rugc)" opacity=".75">${Array.from({ length: 6 }, (_, i) => `<rect x="${(rx - rw + (i + 0.5) * (rw / 3)).toFixed(0)}" y="${ry - rh}" width="${(rw / 10).toFixed(0)}" height="${(rh * 2).toFixed(0)}" fill="${B}"/>`).join('')}${Array.from({ length: 4 }, (_, i) => `<rect x="${rx - rw}" y="${(ry - rh + (i + 0.5) * (rh / 2)).toFixed(0)}" width="${rw * 2}" height="${(rh / 9).toFixed(0)}" fill="${B}"/>`).join('')}</g>
+<ellipse cx="${rx}" cy="${ry}" rx="${rw - 3}" ry="${(rh - 2).toFixed(0)}" fill="none" stroke="#8A6648" stroke-width="3" opacity=".35"/>`;
+    case 'fluffy': return `${Array.from({ length: 28 }, (_, i) => { const a = (i / 28) * Math.PI * 2; return `<circle cx="${(rx + Math.cos(a) * rw * 0.97).toFixed(0)}" cy="${(ry + Math.sin(a) * rh * 0.97).toFixed(0)}" r="${(rw * 0.07).toFixed(0)}" fill="${A}"/>`; }).join('')}
+<ellipse cx="${rx}" cy="${ry}" rx="${rw}" ry="${rh.toFixed(0)}" fill="${A}"/><ellipse cx="${rx - rw * 0.15}" cy="${ry - rh * 0.2}" rx="${(rw * 0.55).toFixed(0)}" ry="${(rh * 0.4).toFixed(0)}" fill="${B}" opacity=".9"/>`;
+    default: return `<ellipse cx="${rx}" cy="${ry}" rx="${rw}" ry="${rh.toFixed(0)}" fill="${A}"/>
+<ellipse cx="${rx}" cy="${ry}" rx="${rw - 28}" ry="${(rh - 14).toFixed(0)}" fill="none" stroke="#FFF4E6" stroke-width="6" stroke-dasharray="14 12" opacity=".8"/>
+<ellipse cx="${rx}" cy="${ry}" rx="${(rw * 0.6).toFixed(0)}" ry="${(rw * 0.2).toFixed(0)}" fill="${B}"/>`;
+  }
+}
+
 /** The room shell for a layout: walls, floor, door, windows, kitchen (and stairs / dome ceiling). */
-function roomBg(w: RoomWall): string {
+function roomBg(w: RoomWall, look: RoomLook = { wall: 'dots', floor: 'planks', rug: 'ring' }): string {
   const win = w.windows.map(({ x, round }) => round
     ? `<circle cx="${x}" cy="760" r="74" fill="#9C7552"/><circle cx="${x}" cy="760" r="62" fill="url(#sky)"/>
 <path d="M${x} 698V822M${x - 62} 760H${x + 62}" stroke="#9C7552" stroke-width="7"/><path d="M${x - 40} 716Q${x - 30} 704 ${x - 12} 702L${x - 44} 740Z" fill="#FFFFFF" opacity=".45"/>
@@ -408,9 +477,6 @@ ${[[648, 1100], [700, 1104], [752, 1098], [652, 1050], [744, 1046], [660, 998], 
 <rect x="650" y="880" width="140" height="10" rx="4" fill="#B98D60"/>
 <circle cx="672" cy="868" r="12" fill="#F2B9B9"/><rect x="700" y="854" width="20" height="26" rx="4" fill="#B9CFDF"/><rect x="730" y="860" width="26" height="20" rx="4" fill="#F7DB98"/>
 </g>`;
-  const picture = w.picture === undefined ? '' : `<g transform="translate(${w.picture - 660} 0)">
-<rect x="660" y="660" width="92" height="74" rx="6" fill="#C49A6C"/><rect x="668" y="668" width="76" height="58" rx="3" fill="#CFE3C4"/>
-<path d="M668 716L694 690L712 708L726 694L744 716V726H668Z" fill="#8FB88A"/><circle cx="730" cy="682" r="6" fill="#F7DB98"/></g>`;
   // stairs up the back-right wall to a little landing
   const stairs = !w.stairs ? '' : `<rect x="720" y="690" width="80" height="150" rx="8" fill="#9C7552"/><rect x="730" y="702" width="64" height="138" rx="5" fill="#6E5139"/>
 <rect x="640" y="836" width="160" height="14" rx="4" fill="#8A6648"/>
@@ -427,18 +493,17 @@ ${[0, 1, 2, 3, 4, 5].map((i) => `<path d="M${644 + i * 26} ${1116 - i * 47}V${10
  <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6E9D6"/><stop offset="1" stop-color="#EEDCC3"/></linearGradient>
  <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D9B48C"/><stop offset="1" stop-color="#C79C72"/></linearGradient>
  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#BFE0E6"/><stop offset="1" stop-color="#EAF1DC"/></linearGradient>
- <pattern id="dots" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="3.2" fill="#E7CDB0"/><circle cx="33" cy="33" r="3.2" fill="#E9D3B9"/></pattern>
+ ${wallPattern(look.wall)}
 </defs>
 <path d="M60 520H200V1130L95 1730H60Z" fill="#E6D2B6"/>
 <path d="M940 520H800V1130L905 1730H940Z" fill="#E2CDAF"/>
 <rect x="200" y="520" width="600" height="610" fill="url(#wall)"/>
-<rect x="200" y="520" width="600" height="610" fill="url(#dots)" opacity=".55"/>
+<rect x="200" y="520" width="600" height="440" fill="url(#wp)" opacity="${look.wall === 'plain' ? 0.35 : look.wall === 'dots' ? 0.55 : 0.7}"/>
 <rect x="200" y="960" width="600" height="170" fill="#D9BE9A"/>
 <rect x="200" y="956" width="600" height="10" rx="4" fill="#C9A882"/>
 <path d="M200 1126H800" stroke="#B48E69" stroke-width="6"/>
 <path d="M200 1130H800L905 1730H95Z" fill="url(#floor)"/>
-${Array.from({ length: 9 }, (_, i) => { const t = (i + 1) / 10, y = 1130 + 600 * (t * t * 0.6 + t * 0.4), f = (y - 1130) / 600; return `<path d="M${(200 - 105 * f).toFixed(0)} ${y.toFixed(0)}H${(800 + 105 * f).toFixed(0)}" stroke="#B88B62" stroke-width="2.4" opacity=".45"/>`; }).join('')}
-${Array.from({ length: 7 }, (_, i) => { const x0 = 200 + (i + 1) * 75, x1 = 95 + (i + 1) * 101.25; return `<path d="M${x0} 1130L${x1} 1730" stroke="#B88B62" stroke-width="2" opacity=".28"/>`; }).join('')}
+${floorPattern(look.floor)}
 <path d="M200 1130H800L815 1215H185Z" fill="#8A6648" opacity=".10"/>
 <rect x="${d}" y="900" width="92" height="230" rx="10" fill="#9C7552"/>
 <rect x="${d + 10}" y="912" width="72" height="210" rx="7" fill="#B98D60"/>
@@ -446,13 +511,10 @@ ${Array.from({ length: 7 }, (_, i) => { const x0 = 200 + (i + 1) * 75, x1 = 95 +
 <circle cx="${d + 70}" cy="1030" r="5" fill="#F2D287"/>
 <rect x="${d - 6}" y="1120" width="104" height="10" rx="3" fill="#7A5A3F"/>
 ${win}
-${picture}
 ${kitchen}
 ${stairs}
 ${dome}
-<ellipse cx="${rx}" cy="${ry}" rx="${rw}" ry="${(rw * 0.37).toFixed(0)}" fill="#E7B9A8"/>
-<ellipse cx="${rx}" cy="${ry}" rx="${rw - 28}" ry="${(rw * 0.37 - 14).toFixed(0)}" fill="none" stroke="#FFF4E6" stroke-width="6" stroke-dasharray="14 12" opacity=".8"/>
-<ellipse cx="${rx}" cy="${ry}" rx="${(rw * 0.6).toFixed(0)}" ry="${(rw * 0.2).toFixed(0)}" fill="#F2CFC0"/>
+${rugArt(look.rug, rx, ry, rw)}
 </svg>`;
 }
 
@@ -474,8 +536,6 @@ const TABLE = `<svg viewBox="0 0 220 150">
 <ellipse cx="110" cy="140" rx="40" ry="8" fill="#7A5A3F"/>
 <ellipse cx="110" cy="58" rx="104" ry="34" fill="#C49A6C"/>
 <ellipse cx="110" cy="52" rx="104" ry="32" fill="#D9AE78"/>
-<ellipse cx="84" cy="44" rx="20" ry="7" fill="#FFFFFF"/><ellipse cx="84" cy="42" rx="13" ry="4" fill="#F2B9B9"/>
-<path d="M126 44C126 30 156 30 156 44Z" fill="#F7DB98"/><rect x="124" y="42" width="34" height="6" rx="3" fill="#E5C27A"/>
 <ellipse cx="150" cy="60" rx="10" ry="4" fill="#FFFFFF" opacity=".6"/>
 </svg>`;
 
@@ -535,7 +595,9 @@ ${[[48, 92], [74, 86], [140, 90], [166, 86], [110, 94]].map(([x, y], i) => `<cir
 </svg>`;
 
 export interface FurnPart { item: SceneItem; x: number; y: number; w: number }
-export interface Interior { bg: Container; items: SceneItem[]; lampGlow: Sprite; windowGlow: Sprite[]; nightGlass: Graphics; parts: Partial<Record<FurnKey, FurnPart[]>>; overlay: Container }
+export interface Interior { bg: Container; items: SceneItem[]; lampGlow: Sprite; windowGlow: Sprite[]; nightGlass: Graphics; parts: Partial<Record<FurnKey, FurnPart[]>>; overlay: Container;
+  /** V2: warm glows of lit decoration (night) */
+  decoGlow: Sprite[] }
 
 /** Point the indoor use-spots at a layout (spots are shared objects the sim reads live). */
 export function applyRoomSpots(layout: RoomLayout) {
@@ -545,13 +607,15 @@ export function applyRoomSpots(layout: RoomLayout) {
   }
 }
 
-export async function buildInterior(px: number, kind: HouseKind = 'cottage'): Promise<Interior> {
+export async function buildInterior(px: number, kind: HouseKind = 'cottage', set: Partial<Record<SlotId, string>> | null = null): Promise<Interior> {
   const layout = roomOf(kind), w = layout.wall;
-  const theme = HOUSE.get(kind)?.theme;
+  const deco = set ?? STARTER;
+  const base = HOUSE.get(kind)?.theme;
+  const theme = base ? decoTheme(base, deco) : undefined;
   const bg = new Container();
   const items: SceneItem[] = [];
   const room = (svg: string) => (theme ? themed(svg, theme) : svg);
-  const bgR = await rasterSvg(room(roomBg(w)), Math.min(3, px));
+  const bgR = await rasterSvg(room(roomBg(w, roomLook(deco))), Math.min(3, px));
   if (bgR) {
     const s = new Sprite(bgR.tex);
     s.scale.set(1 / bgR.scale);
@@ -592,6 +656,32 @@ export async function buildInterior(px: number, kind: HouseKind = 'cottage'): Pr
   for (const o of layout.obstacles) OBSTACLES.push({ ...o, place: 'home' });
   applyRoomSpots(layout);
 
+  // V2 decoration: wall hooks, corners, table top
+  const placedDeco = arrange(layout, deco);
+  const decoGlow: Sprite[] = [];
+  await Promise.all(placedDeco.map(async (pl) => {
+    const it = await svgObject(pl.def.art!, pl.x, pl.y, pl.w, px, { flip: pl.flip, flat: pl.def.flat });
+    it.zIndex = pl.z;
+    items.push(it);
+    if (pl.def.glow) {
+      const [, , vw] = viewBoxOf(pl.def.art!);
+      const g = new Sprite(glowTex());
+      g.anchor.set(0.5);
+      g.tint = 0xffd890;
+      g.blendMode = 'add';
+      g.scale.set(pl.def.glow.r * (pl.w / (pl.def.w ?? vw)));
+      g.position.set(pl.x + pl.def.glow.dx * (pl.w / vw) * (pl.flip ? -1 : 1), pl.y + pl.def.glow.dy * (pl.w / vw));
+      g.alpha = 0;
+      bg.addChild(g);
+      decoGlow.push(g);
+    }
+  }));
+  if (!deco.t0) {
+    const t = layout.furniture.find((f) => f[0] === 'table');
+    if (t) { const it = await svgObject(ART_TABLE_DEFAULT, t[1] + t[3] * 0.04, t[2] - t[3] * 0.43 + 6, 90 * (t[3] / 250), px); it.zIndex = t[2] + 1; items.push(it); }
+  }
+  applyDecoSpots(layout, deco);
+
   const lamp = layout.furniture.find((f) => f[0] === 'lamp');
   const lampGlow = new Sprite(glowTex());
   lampGlow.anchor.set(0.5);
@@ -624,7 +714,7 @@ export async function buildInterior(px: number, kind: HouseKind = 'cottage'): Pr
   }
   nightGlass.alpha = 0;
   bg.addChildAt(nightGlass, 1);
-  return { bg, items, lampGlow, windowGlow, nightGlass, parts, overlay };
+  return { bg, items, lampGlow, windowGlow, nightGlass, parts, overlay, decoGlow };
 }
 
 export { walkable };

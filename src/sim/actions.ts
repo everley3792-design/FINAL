@@ -12,6 +12,7 @@ import { isOutdoor } from '../world/locations';
 import { TOWN_ACTS } from './townacts';
 import type { CharLife, Need } from './life';
 import { jobActions } from '../econ/jobs';
+import { DECO_ACTS } from './decoacts';
 
 export interface WorldView {
   hour: number;
@@ -25,6 +26,8 @@ export interface WorldView {
   /** today's festival and whether the evening gathering is on (P9) */
   fest?: string | null;
   gather?: boolean;
+  /** V2: usable decoration standing in the house (piece ids) */
+  deco?: ReadonlySet<string>;
 }
 
 export type Social = 'chat' | 'play' | 'care' | 'share' | 'makeup';
@@ -134,7 +137,7 @@ export const ACTIONS: ActionDef[] = [
     emotes: ['🙏', '🤝', '💦'], narr: ['{a}鼓起勇氣去跟{b}道歉，兩個人和好了。'], importance: 0.7 },
 ];
 
-ACTIONS.push(...TOWN_ACTS, ...jobActions());
+ACTIONS.push(...TOWN_ACTS, ...jobActions(), ...DECO_ACTS);
 
 export const ACTION = new Map(ACTIONS.map((a) => [a.id, a]));
 

@@ -32,6 +32,10 @@ import { board, claim as claimQuest } from './econ/quests';
 import { giftable, giftEffect, taste, TASTE_ICON, WISH_REWARD, type Taste } from './econ/gifts';
 import { listItem, tickStall, unlist } from './econ/workshop';
 import { JOB } from './econ/jobs';
+import { GOAL } from './sim/mind';
+
+/** coins a finished life goal brings the player */
+const GOAL_REWARD = 80;
 import { lv } from './econ/skills';
 import { festivalOn, gathering, nextFestival } from './econ/festivals';
 import { GOOD } from './econ/goods';
@@ -161,6 +165,7 @@ export class Game {
     this.sim.onFurn = () => { this.stage.paintFurn(doc.life); this.lifeVer.value++; };
     this.stage.paintFurn(doc.life);
     this.sim.onWork = (id, job, day, at) => this.payWage(id, job, day, at);
+    this.sim.onGoal = (id, goal, day, at) => this.goalReward(id, goal, day, at);
     this.sim.onScene = (kind, a, b) => { if (this.phase.value === 'play' && !document.hidden) this.theater.request(kind, a, b); };
     this.stage.onTick = (dt) => {
       this.sim.frame(dt);
@@ -476,7 +481,8 @@ export class Game {
   /** Look inside the house; with `walk`, the controlled character goes in too. */
   goInside(walk = false) {
     const a = this.actor(this.controlled.value);
-    if (walk && a && a.place === 'out') this.sim.goTo(a, 'home');
+    // from the island or from town: routing crosses places on the way home
+    if (walk && a && a.place !== 'home') this.sim.goTo(a, 'home');
     if (this.stage.cam.mode === 'follow' && a && walk) return; // the camera follows them through the door
     if (this.stage.cam.mode === 'follow' || this.stage.cam.mode === 'auto') this.stage.setCamMode('free');
     this.stage.setView('home');
@@ -580,6 +586,19 @@ export class Game {
       this.refreshQuests();
       this.save();
       if (this.ready && !document.hidden) { this.say(`${this.sim.name(id)}下班了，帶回 ${wage} 金幣 ${j.icon}`); sound.play('coin', { gain: 0.6 }); }
+    }
+  }
+
+  /** A life goal came true: a small gift to the player, paid once per goal and day (receipt). */
+  private goalReward(id: string, goal: string, day: number, at: number) {
+    const def = GOAL.get(goal);
+    if (!def) return;
+    const r = transact(this.doc, `goal:${id}:${goal}:${day}`, `${this.sim.name(id)}完成心願「${def.name}」`, { coins: GOAL_REWARD }, at, day);
+    if (r.ok) {
+      this.coins.value = this.doc.ledger.coins;
+      this.refreshQuests();
+      this.save();
+      if (this.ready && !document.hidden) { this.say(`${def.icon} ${this.sim.name(id)}完成了心願「${def.name}」！ +${GOAL_REWARD} 金幣`); sound.play('claim'); }
     }
   }
 

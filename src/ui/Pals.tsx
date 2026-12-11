@@ -12,6 +12,8 @@ import { level, MAX_LV, SKILLS, xpFor } from '../econ/skills';
 import { JOBS, JOB } from '../econ/jobs';
 import { TASTE_ICON, TASTE_ZH, type Taste } from '../econ/gifts';
 import { iconOf, nameOf } from '../econ/econ';
+import { GOAL, slotName } from '../sim/mind';
+import type { CharLife } from '../sim/life';
 
 export const swatch = (c: CharacterRecord) => ({ background: `linear-gradient(135deg, ${c.look.body} 55%, ${c.look.accent} 55%)` });
 
@@ -71,6 +73,7 @@ export function StatusPanel({ id }: { id: string }) {
       </div>
       <div class="st-now"><span>現在</span><b>{doing}</b></div>
       {life?.ill && <div class="st-ill">🤧 {life.ill.kind === 'tummy' ? '吃壞肚子了' : '感冒中'}，多讓他休息就會好起來。</div>}
+      {life && <MindCard id={id} life={life} />}
 
       {life && (
         <section>
@@ -289,4 +292,72 @@ function RelCard({ self, o, r }: { self: string; o: CharacterRecord; r: Rel | un
 function dedupe(ch: Choice[]) {
   const seen = new Set<string>();
   return ch.filter((c) => (seen.has(c.act.id) ? false : (seen.add(c.act.id), true)));
+}
+
+/** 5.0: what is on their mind — the goal, today's plan, the reasons, the tastes. */
+function MindCard({ id, life }: { id: string; life: CharLife }) {
+  const m = life.mind;
+  const gv = game.sim.goalView(id);
+  const hour = game.clock.hour();
+  const today = game.day();
+  const plan = m?.plan && m.plan.day === today ? m.plan.items : [];
+  const act = life.act ? ACTION.get(life.act.id) : null;
+  const th = m?.thought && act && m.thought.act === act.id ? m.thought : null;
+  const tastes = Object.entries(m?.taste ?? {}).filter(([k]) => ACTION.get(k));
+  const loves = tastes.filter(([, v]) => v > 0.12).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const meh = tastes.filter(([, v]) => v < -0.12).sort((a, b) => a[1] - b[1]).slice(0, 2);
+  const done = (m?.done ?? []).slice(-6).reverse();
+  return (
+    <section class="mind">
+      <div class="mind-goal">
+        <h4>心願</h4>
+        {gv ? (
+          <div class="goal">
+            <span class="g-ic" aria-hidden="true">{gv.def.icon}</span>
+            <div class="g-tx">
+              <b>{gv.def.name}{gv.who && <small>・和{game.sim.name(gv.who)}</small>}</b>
+              <i class="bar"><i style={{ width: `${Math.round((gv.v / gv.target) * 100)}%` }} /></i>
+              <small>{gv.def.unit ? `${Math.floor(gv.v)} / ${gv.target} ${gv.def.unit}` : gv.v >= 1 ? '達成！' : '感情越來越好了'}</small>
+            </div>
+          </div>
+        ) : <p class="hint">正在想下一個心願……</p>}
+        {done.length > 0 && <div class="st-tags done">{done.map((d, i) => <i key={d.id + i} title={`第 ${d.day} 天完成`}>{GOAL.get(d.id)?.icon} {GOAL.get(d.id)?.name}</i>)}</div>}
+      </div>
+      {plan.length > 0 && (
+        <div class="mind-plan">
+          <h4>今天的打算</h4>
+          <ul class="todo">
+            {plan.map((it) => {
+              const state = it.done ? 'done' : hour >= it.to ? 'missed' : hour >= it.from ? 'now' : '';
+              return (
+                <li key={it.k + it.v} class={state}>
+                  <span class="when">{slotName(it.from)}</span>
+                  <span class="what">{it.label}</span>
+                  <em>{it.done ? '✓ 做到了' : state === 'missed' ? '沒做到' : state === 'now' ? '正想去' : ''}</em>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {th && (
+        <div class="mind-why">
+          <h4>在想什麼</h4>
+          <div class="thought">
+            <b>{act!.label}{th.with && <small>・和{game.sim.name(th.with)}</small>}</b>
+            <ul class="why">{th.why.map((w) => <li key={w}>{w}</li>)}</ul>
+          </div>
+        </div>
+      )}
+      {(loves.length > 0 || meh.length > 0) && (
+        <div class="mind-taste">
+          <h4>漸漸養成的口味</h4>
+          <div class="st-tags">
+            {loves.map(([k]) => <i key={k} class="pos">♥ {ACTION.get(k)!.label}</i>)}
+            {meh.map(([k]) => <i key={k} class="neg">不太愛 {ACTION.get(k)!.label}</i>)}
+          </div>
+        </div>
+      )}
+    </section>
+  );
 }

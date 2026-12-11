@@ -76,6 +76,8 @@ export interface CharLife {
   wish?: { item: string; since: number; n: number };
   /** P9: gift reactions the player has discovered (item → -2..2) */
   likesFound?: Record<string, number>;
+  /** 5.0: goals, today's plan, learned tastes, boredom, latest reasons */
+  mind?: import('./mind').Mind;
 }
 
 export interface JournalEntry {
@@ -190,6 +192,8 @@ export interface LifeDoc {
   /** P9: claimed quests and today's draw */
   quests?: import('../econ/quests').QuestState;
   furn?: Record<import('../world/furniture').FurnKey, import('../world/furniture').FurnState>;
+  /** V2: decoration — owned pieces, what stands in each slot */
+  deco?: import('../world/decor').DecoState;
 }
 
 export const newLifeDoc = (now: number): LifeDoc => ({ lastTick: now, chars: {}, rels: {}, journal: [], proposals: [] });

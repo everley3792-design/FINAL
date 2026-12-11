@@ -8,6 +8,8 @@
 import { X, Y, type Place } from './space';
 import { LINKS, LOC_IDS } from './locations';
 import { TOWN } from './townspots';
+import { arrange, DECO, DECO_BY, decoSpot, inUse, type SlotId } from './decor';
+import type { LifeDoc } from '../sim/life';
 
 /** island & house spots by name; town spots are `place.name` (see townspots.ts) */
 export type SpotId = string;
@@ -38,6 +40,8 @@ export const SPOTS: Spot[] = [
   { id: 'kitchen', name: '廚房', place: 'home', use: [{ x: 700, y: 1195, face: 1 }] },
   { id: 'tub', name: '浴缸', place: 'home', use: [{ x: 770, y: 1612, face: -1 }] },
   { id: 'shelf', name: '書架', place: 'home', use: [{ x: 230, y: 1430, face: -1 }] },
+  // ---- usable decoration (V2): positions are set when the piece is placed
+  ...DECO.filter((d) => d.act && d.kind !== 'table').map((d) => ({ id: decoSpot(d.id), name: d.name, place: 'home' as Place, use: [] })),
   // ---- the town
   ...LOC_IDS.flatMap((p) => TOWN[p].spots.map((s) => ({ ...s, place: p as Place, use: s.use.map((x) => ({ ...x })) }))),
 ];
@@ -45,3 +49,24 @@ export const SPOTS: Spot[] = [
 export const GATES = LINKS;
 
 export const SPOT = new Map(SPOTS.map((s) => [s.id, s]));
+
+/**
+ * Point the usable decoration spots at where the pieces stand in this room
+ * (pieces not in place get no use point, so nothing walks to them).
+ */
+export function applyDecoSpots(layout: Parameters<typeof arrange>[0], set: Partial<Record<SlotId, string>>) {
+  for (const d of DECO) { const sp = SPOT.get(decoSpot(d.id)); if (sp) sp.use.length = 0; }
+  for (const p of arrange(layout, set)) {
+    const sp = p.use && SPOT.get(decoSpot(p.def.id));
+    if (sp && p.use) sp.use.push({ ...p.use });
+  }
+}
+
+/** Usable pieces that are in the room and have a place to stand (table pieces use the table). */
+export function usableDeco(doc: LifeDoc): Set<string> {
+  const out = new Set<string>();
+  for (const id of inUse(doc)) {
+    if (DECO_BY.get(id)?.kind === 'table' || (SPOT.get(decoSpot(id))?.use.length ?? 0) > 0) out.add(id);
+  }
+  return out;
+}

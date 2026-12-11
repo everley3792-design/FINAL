@@ -30,6 +30,7 @@ import type { LifeDoc } from '../sim/life';
 import { buildHouse, buildInterior, buildOutdoor, buildTown, DEFAULT_HOME, houseGeometry, houseScale, type HouseView, type Interior, type Outdoor, type SceneItem, type Town } from './scene';
 import { arrival, isOutdoor, LOC, LOCS, PLACES, type LocId } from '../world/locations';
 import { type HomeState } from '../world/houses';
+import type { SlotId } from '../world/decor';
 import { SPOT, SPOTS } from '../world/spots';
 import { hash01 } from '../core/clock';
 import { Actor } from '../world/actor';
@@ -61,6 +62,16 @@ export class Stage {
   private interiorKind: HomeState['kind'] | null = null;
   private lampOn = true;
   private furnDoc: LifeDoc | null = null;
+  /** V2: what stands in each decoration slot (null = the starter pieces) */
+  private decoSet: Partial<Record<SlotId, string>> | null = null;
+  private decoBusy: Promise<void> = Promise.resolve();
+
+  /** Redraw the room with new decoration (one rebuild at a time; the last call wins). */
+  setDeco(set: Partial<Record<SlotId, string>>): Promise<void> {
+    this.decoSet = { ...set };
+    this.decoBusy = this.decoBusy.then(() => (this.interior ? this.rebuildInterior() : undefined));
+    return this.decoBusy;
+  }
 
   /** Show furniture state (P8): call when it changes or the interior is rebuilt. */
   paintFurn(doc: LifeDoc | null = this.furnDoc) {
@@ -129,7 +140,8 @@ export class Stage {
 
   constructor(private clock: GameClock) {}
 
-  async init(host: HTMLElement, budget: RenderBudget, home?: HomeState) {
+  async init(host: HTMLElement, budget: RenderBudget, home?: HomeState, deco?: Partial<Record<SlotId, string>> | null) {
+    if (deco) this.decoSet = { ...deco };
     this.budget = budget;
     const ti = performance.now();
     await this.app.init({
@@ -213,7 +225,7 @@ export class Stage {
     this.px = px;
     OBSTACLES.length = 0;
     const tb = performance.now();
-    const [out, home] = await Promise.all([buildOutdoor(px), buildInterior(px, this.home.kind)]);
+    const [out, home] = await Promise.all([buildOutdoor(px), buildInterior(px, this.home.kind, this.decoSet)]);
     performance.measure('ocs:scene-art', { start: tb, end: performance.now() });
     this.interiorKind = this.home.kind;
     this.outdoor = out;
@@ -530,7 +542,7 @@ export class Stage {
   private async rebuildInterior() {
     const plane = this.planes.home;
     for (let i = OBSTACLES.length - 1; i >= 0; i--) if (OBSTACLES[i].place === 'home') OBSTACLES.splice(i, 1);
-    const next = await buildInterior(this.px, this.home.kind);
+    const next = await buildInterior(this.px, this.home.kind, this.decoSet);
     this.interiorKind = this.home.kind;
     const old = this.interior;
     plane.root.addChildAt(next.bg, plane.root.getChildIndex(old.bg));
@@ -685,6 +697,7 @@ export class Stage {
     if (this.house) for (const w of this.house.windows) w.alpha = dusk * (this.homeCount > 0 ? 1 : 0.3);
     this.interior.lampGlow.alpha = this.lampOn ? 0.15 + dusk * 0.6 : 0;
     for (const g of this.interior.windowGlow) g.alpha = (1 - dusk) * 0.22;
+    this.interior.decoGlow.forEach((g, i) => { g.alpha = dusk * (0.55 + 0.12 * Math.sin(this.t * 1.7 + i * 2.1)); });
     this.interior.nightGlass.alpha = Math.min(1, dusk * 1.3);
 
     const amb = this.budget.ambient && !this.reduced;

@@ -6,7 +6,9 @@
 import { dayOf, type GameClock } from '../core/clock';
 import type { CharacterRecord } from './character';
 import { Actor, clearPath, randomSpot, walkable } from '../world/actor';
-import { SPOT } from '../world/spots';
+import { SPOT, usableDeco } from '../world/spots';
+import { DECO_BY, homeScore, opinion, owned, reaction, wantFor } from '../world/decor';
+import { seeded } from '../econ/econ';
 import { ACTION, indoor, narrate, placeOf, type ActionDef, type WorldView } from './actions';
 import type { Place } from '../world/space';
 import { isOpen, isOutdoor, linkOf, LOC_IDS as TOWN_PLACES, NEXT, pathTo } from '../world/locations';
@@ -33,6 +35,7 @@ import { festivalOn, gathering } from '../econ/festivals';
 import { see, track } from '../econ/tally';
 import { gainMul, learn, lv, SKILL, xpOf } from '../econ/skills';
 import { JOB } from '../econ/jobs';
+import { experience, explain, fillGoal, GOAL, goalProgress, mindDaily, mindOf, mutter, replanIfRewound, type GoalCtx, type GoalDef } from './mind';
 
 const TICK = 0.1; // seconds of real time per sim step
 const HOUR = 3_600_000;
@@ -73,6 +76,9 @@ export class Sim {
   private evAt = new Map<string, number>();
   /** randomness source (tests inject a seeded one) */
   rand: () => number = Math.random;
+  /** a character finished a life goal (the game grants a reward) */
+  onGoal?: (id: string, goal: string, day: number, at: number) => void;
+  private prefCache = new Map<string, { key: string; prefs: Record<string, number> }>();
   /** a shift was worked: the game pays the wage (receipt-deduped, once a day) */
   onWork?: (id: string, job: string, day: number, at: number) => void;
   /** where each actor was last second (visit tracking) */
@@ -103,6 +109,12 @@ export class Sim {
       if (ex?.quirks) Object.assign(pers.quirks, ex.quirks);
       if (Array.isArray(ex?.locked)) pers.locked = ex.locked.filter((t) => pers.traits.includes(t));
       c = this.doc.chars[r.id] = newCharLife(pers, this.clock.dayIndex());
+    }
+    // a newcomer (or a character from an older save) gets a goal and a plan for the rest of today
+    if (!c.mind) {
+      for (const n of mindDaily(this.goalCtx(r.id), r.name, this.world(), (x) => this.name(x), this.rand, this.clock.hour())) {
+        this.journal({ t: this.clock.now(), who: [r.id], text: n.text, cmt: n.kind === 'goal-new' ? '新的心願' : undefined });
+      }
     }
     return c;
   }
@@ -193,7 +205,41 @@ export class Sim {
   world(): WorldView {
     const hour = this.clock.hour();
     const f = festivalOn(this.clock.date());
-    return { hour, weather: this.clock.weather(), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: this.clock.date().getDay(), day: this.clock.dayIndex(), fest: f?.id ?? null, gather: gathering(f, hour) };
+    return { hour, weather: this.clock.weather(), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: this.clock.date().getDay(), day: this.clock.dayIndex(), fest: f?.id ?? null, gather: gathering(f, hour), deco: usableDeco(this.doc) };
+  }
+
+  /**
+   * V2: a piece of decoration was just put in place. Everyone has an
+   * opinion (style taste + what they are into); whoever is home says so,
+   * the strongest feelings go in the journal, and whoever had wished for it
+   * is over the moon. A usable piece starts with their opinion as a taste.
+   */
+  decoPlaced(id: string) {
+    const def = DECO_BY.get(id);
+    if (!def) return;
+    const now = this.clock.now();
+    let wrote = 0;
+    for (const r of this.records()) {
+      const c = this.doc.chars[r.id];
+      if (!c) continue;
+      const m = mindOf(c);
+      const wanted = m.want?.id === id;
+      const v = wanted ? 1 : opinion(c.pers.dims, this.prefsOf(r.id), def);
+      const re = reaction(r.name, def, v, Math.random());
+      const a = this.actors().find((x) => x.rec.id === r.id);
+      if (a?.place === 'home') a.say(wanted ? '是我想要的那個！' : re.say, 2.6);
+      if (wanted) {
+        m.want = undefined;
+        this.journal({ t: now, who: [r.id], text: `${r.name}一直想要的${def.name}終於來了！高興得在屋子裡轉圈圈。`, star: true, cmt: '家具心願實現了' });
+        addMoodlet(c, { id: 'deco', text: `家裡有了${def.name}`, emo: 'excited', v: 0.4, hours: 24 }, now);
+        remember(c, { t: now, kind: 'deco', text: `家裡終於有了${def.name}`, with: [], emo: 'happy', importance: 0.6 });
+      } else if (re.mood) {
+        addMoodlet(c, { id: 'deco', text: re.mood > 0 ? `喜歡新的${def.name}` : `不太習慣新的${def.name}`, emo: re.mood > 0 ? 'happy' : 'grumpy', v: re.mood > 0 ? 0.2 : -0.08, hours: re.mood > 0 ? 12 : 6 }, now);
+        if (wrote < 2) { this.journal({ t: now, who: [r.id], text: re.text }); wrote++; }
+      }
+      if (def.act) { const t = (m.taste ??= {}); t[def.act] ??= Math.max(-0.3, Math.min(0.3, v * 0.25)); }
+    }
+    this.onChange?.();
   }
 
   // ---------------------------------------------------------------- tick
@@ -330,6 +376,31 @@ export class Sim {
     }).filter((g) => g.life);
   }
 
+  /** Free-text likes → tag weights, cached per character until the persona changes. */
+  private prefsOf(id: string): Record<string, number> {
+    const r = this.records().find((x) => x.id === id);
+    if (!r) return {};
+    const key = r.persona.likes.join('|') + '#' + r.persona.dislikes.join('|');
+    const hit = this.prefCache.get(id);
+    if (hit && hit.key === key) return hit.prefs;
+    const prefs = prefsFromLikes(r.persona.likes, r.persona.dislikes);
+    this.prefCache.set(id, { key, prefs });
+    return prefs;
+  }
+
+  /** What the mind needs to judge goals and plans for one character. */
+  private goalCtx(id: string): GoalCtx {
+    return { c: this.doc.chars[id], doc: this.doc, self: id, others: this.records().map((r) => r.id).filter((x) => x !== id && this.doc.chars[x]), prefs: this.prefsOf(id) };
+  }
+
+  /** The current life goal with its progress, for the status sheet. */
+  goalView(id: string): { def: GoalDef; v: number; target: number; who?: string } | null {
+    const g = this.doc.chars[id]?.mind?.goal;
+    const def = g && GOAL.get(g.id);
+    if (!g || !def) return null;
+    return { def, v: Math.min(g.target, goalProgress(g, this.goalCtx(id))), target: g.target, who: g.who };
+  }
+
   /** Top choices for one character (used by the brain and the "想做的事" UI). */
   choices(id: string): Choice[] {
     const ags = this.agents();
@@ -351,9 +422,16 @@ export class Sim {
   private decide(a: Actor) {
     const c = this.doc.chars[a.rec.id];
     if (!c || c.act || this.held.has(a.rec.id)) return;
+    replanIfRewound(this.goalCtx(a.rec.id), this.world(), (x) => this.name(x), this.rand);
     const ch = pick(this.choices(a.rec.id));
-    if (ch) this.execute(a, ch, 'ai');
-    else this.stroll(a);
+    if (ch) {
+      const why = explain(a.rec.id, c, ch.act, this.world(), this.doc, ch.partner, (x) => this.name(x), this.prefsOf(a.rec.id));
+      mindOf(c).thought = { act: ch.act.id, with: ch.partner, why, t: this.clock.now() };
+      this.execute(a, ch, 'ai');
+      // now and then a strong reason is said out loud
+      const line = Math.random() < 0.12 ? mutter(why, c) : null;
+      if (line && !a.hidden) a.say(line, 2.4);
+    } else this.stroll(a);
   }
 
   private stroll(a: Actor) {
@@ -529,6 +607,8 @@ export class Sim {
     const fk = keyOfSpot(def.at);
     const fmul = (fk && isDirty(furn(this.doc, fk)) ? defOf(fk).dirtyMul ?? 1 : 1) * gainMul(c, def.id, def.tags, !!def.social);
     for (const [n, g] of Object.entries(def.gain) as [Need, number][]) c.needs[n] = clamp(c.needs[n] + g * frac * (g > 0 ? fmul : 1) * (argue && n === 'social' ? -0.5 : 1));
+    // V2: time at home is more restful in a comfortable home
+    if (a.place === 'home') { const lvC = homeScore(this.doc).comfortLv; if (lvC) c.needs.comfort = clamp(c.needs.comfort + 0.015 * lvC * frac); }
     const worn = fk && a.place === 'home' && frac >= 0.6 ? wear(this.doc, fk, c.pers.traits, Math.random) : null;
     if (worn && fk) {
       const d = defOf(fk);
@@ -716,6 +796,24 @@ export class Sim {
           this.journal({ t: now, who: [r.id], text: `${r.name}一直在說好想要${nm}……`, cmt: '願望：送給牠就能實現' });
         }
       }
+      // the mind: tastes settle, yesterday's plan, goals, today's plan
+      for (const n of mindDaily(this.goalCtx(r.id), r.name, this.world(), (x) => this.name(x), this.rand)) {
+        this.journal({ t: now, who: [r.id], text: n.text, star: n.star, cmt: n.kind === 'goal-new' ? '新的心願' : undefined });
+      }
+      // V2: a lovely home lifts the mood; now and then someone wishes the house had something
+      const hs = homeScore(this.doc);
+      if (hs.beautyLv >= 3) addMoodlet(c, { id: 'homey', text: hs.beautyLv >= 5 ? '家裡美得像畫一樣' : '家裡佈置得好舒服', emo: 'content', v: 0.08 * (hs.beautyLv - 2), hours: 24 }, now);
+      const m = mindOf(c);
+      if (m.want && (owned(this.doc, m.want.id) || today - m.want.day > 10)) m.want = undefined;
+      // drawn from its own day-and-character stream, so it never shifts the rest of the sim's luck
+      const wr = seeded(today * 7919 + [...r.id].reduce((h, ch) => h * 31 + ch.charCodeAt(0), 7));
+      if (!m.want && wr() < 0.22) {
+        const id = wantFor(c.pers.dims, this.prefsOf(r.id), m.goal?.id, (x: string) => owned(this.doc, x), wr);
+        if (id) {
+          m.want = { id, day: today };
+          this.journal({ t: now, who: [r.id], text: `${r.name}說：「要是家裡有${DECO_BY.get(id)!.name}就好了……」`, cmt: '家具心願：商店的「家具」買得到' });
+        }
+      }
     }
     dailySocial(this.social(), this.records().map((r) => r.id).filter((id) => this.doc.chars[id]));
   }
@@ -746,7 +844,7 @@ export class Sim {
       this.doc.lastTick = at; // brain recency checks read the doc's clock
       if (nights.includes(s)) dailySocial(ctx, ids);
       const fd = festivalOn(new Date(at));
-      const w: WorldView = { hour, weather: 'clear', season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: new Date(at).getDay(), day: dayOf(at), fest: fd?.id ?? null, gather: gathering(fd, hour) };
+      const w: WorldView = { hour, weather: this.clock.weather(at), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: new Date(at).getDay(), day: dayOf(at), fest: fd?.id ?? null, gather: gathering(fd, hour) };
       const busy = new Set<string>();
       // where each one was this step: mostly home or the island, sometimes out in town (if it's open)
       const spot = (): Place => {
@@ -757,6 +855,8 @@ export class Sim {
         return 'out';
       };
       const where = new Map(ids.map((x) => [x, spot()]));
+      // the brain sees them where they are this hour (town actions only happen in town)
+      for (const g of ags) g.place = where.get(g.id) ?? g.place;
       for (const p of where.values()) if (p !== 'home' && p !== 'out' && this.rand() < 0.35) this.visited(p, at);
       const evCtx = this.eventCtx({ at, hour, note, placeOf: (x) => where.get(x) ?? 'out', free: (x) => !busy.has(x) && !!this.doc.chars[x] && !inBedTime(hour, this.doc.chars[x].pers.traits) });
       // plans that came due while away: whoever was awake showed up
@@ -788,6 +888,7 @@ export class Sim {
         if (ch.partner && pc && (busy.has(ch.partner) || inBedTime(hour, pc.pers.traits))) continue;
         for (const [n, v] of Object.entries(ch.act.gain) as [Need, number][]) c.needs[n] = clamp(c.needs[n] + v * 0.8);
         for (const t of ch.act.tags) c.counters[t] = (c.counters[t] ?? 0) + 1;
+        c.counters['a:' + ch.act.id] = (c.counters['a:' + ch.act.id] ?? 0) + 1;
         this.did(g.id, g.name, c, ch.act, ch.partner, at, w, note);
         const b = ch.partner ? ags.find((x) => x.id === ch.partner)?.name ?? '' : '';
         if (ch.partner && pc) {
@@ -839,6 +940,20 @@ export class Sim {
     for (const t of def.tags) track(this.doc, day, 'tag:' + t);
     if (partnerId) track(this.doc, day, 'social');
     if (w.night) track(this.doc, day, 'night');
+    // the mind: how it felt, today's plan, the life goal
+    const o = experience(this.goalCtx(id), def, w, partnerId, this.rand);
+    if (o.goalDone) {
+      const g = o.goalDone.def;
+      const text = fillGoal(g.done, name, o.goalDone.who ? this.name(o.goalDone.who) : '');
+      this.journal({ t: at, who: o.goalDone.who ? [id, o.goalDone.who] : [id], text: `${g.icon} ${text}`, star: true, cmt: `心願「${g.name}」完成`, note });
+      addMoodlet(c, { id: 'goal', text: `完成心願「${g.name}」`, emo: 'excited', v: 0.3, hours: 24 }, at);
+      remember(c, { t: at, kind: 'goal', text: `完成了心願「${g.name}」`, with: o.goalDone.who ? [o.goalDone.who] : [], emo: 'excited', importance: 0.75 });
+      c.counters.goals = (c.counters.goals ?? 0) + 1;
+      track(this.doc, day, 'goal');
+      this.onGoal?.(id, g.id, day, at);
+    } else if (o.loved && this.rand() < 0.5) {
+      this.journal({ t: at, who: [id], text: `${name}最近好像愛上了「${def.label}」。`, note });
+    }
     for (const [s, l] of learn(c, xpOf(def.id, def.tags, !!partnerId))) {
       const sk = SKILL.get(s)!;
       this.journal({ t: at, who: [id], text: `${name}的${sk.name}升到 Lv${l} 了${sk.icon}${l === 5 ? '，已經是個中好手。' : l === 10 ? '——是大師級了！' : '。'}`, star: l === 5 || l === 10, note });
