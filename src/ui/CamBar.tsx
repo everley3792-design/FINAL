@@ -2,6 +2,7 @@
  * Camera + place controls (right edge, above the nav):
  *   - camera button → popover: 跟隨 / 自由 / 全景 / 導播
  *   - door button: 進屋看看 / 回到戶外
+ *   - 佈置 (inside only): rearrange the house
  */
 import { useState } from 'preact/hooks';
 import { LOC } from '../world/locations';
@@ -19,9 +20,11 @@ const DOOR_IN = 'M5 20V5.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1V20M3 20h18M13 12.5h.01M
 const CAMERA = 'M4 8.5a1.5 1.5 0 0 1 1.5-1.5h2.2l1.4-2h5.8l1.4 2h2.2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM12 16.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z';
 const DOOR_OUT = 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM8 13c1-2 2.5-3 4-3s3 1 4 3M10 8.5h.01M14 8.5h.01';
 
+const SOFA = 'M5 11V8.5A2.5 2.5 0 0 1 7.5 6h9A2.5 2.5 0 0 1 19 8.5V11M3.5 11.5a1.5 1.5 0 0 1 3 0V14h11v-2.5a1.5 1.5 0 0 1 3 0V17a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1zM6 18v1.5M18 18v1.5';
+
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>;
 
-export function CamBar() {
+export function CamBar({ onDecor }: { onDecor: () => void }) {
   const [open, setOpen] = useState(false);
   const v = game.view.value;
   const cur = MODES.find((m) => m[0] === v.mode)!;
@@ -38,6 +41,12 @@ export function CamBar() {
           <Icon d={inside || town ? DOOR_OUT : DOOR_IN} />
           <span>{inside ? '戶外' : town ? '小島' : '屋內'}</span>
         </button>
+        {inside && (
+          <button class="round-btn" onClick={onDecor} aria-label="佈置小屋">
+            <Icon d={SOFA} />
+            <span>佈置</span>
+          </button>
+        )}
         <button class="round-btn" onClick={() => void game.photo()} aria-label="拍照">
           <Icon d={CAMERA} />
           <span>拍照</span>

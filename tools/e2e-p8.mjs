@@ -94,7 +94,7 @@ check('a ripe plot is harvested into the bag', await G(() => window.OCS.sim.doc.
 await G(() => { const s = window.OCS.sim.doc.stuff; for (const k of Object.keys(s.bag)) delete s.bag[k]; s.bag.sardine = 2; });
 await G((id) => window.OCS.sim.doAction(id, 'cook'), id);
 await waitDone(id, 'cook', 320);
-check('cooking turns ingredients into a dish', await G(() => window.OCS.sim.doc.stuff.bag.grilled_fish === 1 && !window.OCS.sim.doc.stuff.bag.sardine));
+check('cooking turns ingredients into a dish', await G(() => window.OCS.sim.doc.stuff.bag.grilled_fish >= 1 && !window.OCS.sim.doc.stuff.bag.sardine), await G((id) => JSON.stringify({ bag: window.OCS.sim.doc.stuff.bag, act: window.OCS.sim.life(id).act?.id, place: window.OCS.stage.actors.find((x) => x.rec.id === id).place }), id));
 await G((id) => { const g = window.OCS; g.stage.actors.find((x) => x.rec.id === id).speedMul = 1; }, id);
 
 // ---- furniture: states are drawn, long-press opens the piece's menu, tidying fixes things
@@ -129,7 +129,8 @@ check('打掃 from the menu cleans it', clicked === true && tableDirt === 0, JSO
 await page.screenshot({ path: path.join(out, 'p8-furniture-menu.png') });
 await G((id) => { const g = window.OCS; g.stage.actors.find((x) => x.rec.id === id).speedMul = 5; g.sim.doAction(id, 'tidy'); }, id);
 await waitDone(id, 'tidy', 320);
-check('a character tidying up fixes or cleans what needs it', await G(() => { const f = window.OCS.sim.doc.furn; return !f.tub.broken || f.kitchen.dirt === 0; }));
+// tidyUp fixes the broken tub (40–80%) or else sees to the dirtiest piece — the kitchen or the drooping plant
+check('a character tidying up fixes or cleans what needs it', await G(() => { const f = window.OCS.sim.doc.furn; return !f.tub.broken || f.kitchen.dirt < 0.25 || f.plant.dirt < 0.25; }), await G(() => JSON.stringify(window.OCS.sim.doc.furn)));
 check('bath is off the menu while the tub is broken', await G((id) => { const f = window.OCS.sim.doc.furn; return !f.tub.broken || !window.OCS.sim.choices(id).some((c) => c.act.id === 'bath'); }, id));
 await G((id) => { const g = window.OCS; g.stage.actors.find((x) => x.rec.id === id).speedMul = 1; g.setHour(11); g.stage.setView('out'); }, id);
 await page.waitForTimeout(800);

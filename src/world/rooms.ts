@@ -37,10 +37,11 @@ export interface RoomLayout {
   spots: Partial<Record<SpotId, { x: number; y: number; face: 1 | -1; elev?: number }[]>>;
   /**
    * V2 decoration slots. wall: hooks on the back wall [centre x, centre y,
-   * max width, max height]; floor: places along the walls [x, foot y, max
-   * width, faces left (right-hand side of the room)].
+   * max width, max height]; floor: places that never block a route [x, foot
+   * y, max width, faces left (right-hand side of the room), max height (front
+   * places keep low so they don't hide the room)].
    */
-  deco: { wall: [number, number, number, number][]; floor: [number, number, number, boolean?][] };
+  deco: { wall: [number, number, number, number][]; floor: [number, number, number, boolean?, number?][] };
 }
 
 type U = { x: number; y: number; face: 1 | -1; elev?: number };
@@ -63,7 +64,7 @@ export const ROOMS: Record<HouseKind, RoomLayout> = {
       tub: [u(770, 1612, -1)],
       shelf: [u(230, 1430, -1)],
     },
-    deco: { wall: [[706, 697, 100, 84], [268, 800, 80, 92]], floor: [[222, 1300, 100], [182, 1580, 110], [812, 1290, 120, true]] },
+    deco: { wall: [[706, 697, 124, 104], [268, 795, 96, 112]], floor: [[808, 1292, 170, true], [178, 1580, 130], [556, 1680, 170, false, 140]] },
   },
   // bright and roomy: kitchen back-left under a porthole, door back-right, bed in the middle
   seaside: {
@@ -81,7 +82,7 @@ export const ROOMS: Record<HouseKind, RoomLayout> = {
       tub: [u(760, 1652, -1)],
       shelf: [u(232, 1605, -1)],
     },
-    deco: { wall: [[736, 800, 80, 92], [505, 572, 130, 84]], floor: [[800, 1250, 100, true], [165, 1705, 110], [480, 1580, 110]] },
+    deco: { wall: [[736, 795, 96, 112], [505, 576, 150, 66]], floor: [[806, 1252, 170, true], [170, 1672, 130], [222, 1262, 120]] },
   },
   // round moss house: arched ceiling, two round windows, stone hearth, wooden bath barrel
   dome: {
@@ -99,7 +100,7 @@ export const ROOMS: Record<HouseKind, RoomLayout> = {
       tub: [u(760, 1632, -1)],
       shelf: [u(234, 1565, -1)],
     },
-    deco: { wall: [[501, 815, 84, 100], [592, 770, 70, 100]], floor: [[790, 1300, 100, true], [200, 1705, 110], [650, 1480, 100, true]] },
+    deco: { wall: [[501, 808, 96, 116], [592, 772, 78, 110]], floor: [[792, 1300, 160, true], [206, 1672, 130], [652, 1484, 130, true]] },
   },
   // terraced two-storey: stairs climb the back-right wall, kitchen under the window
   terrace: {
@@ -117,7 +118,7 @@ export const ROOMS: Record<HouseKind, RoomLayout> = {
       tub: [u(230, 1662, -1)],
       shelf: [u(782, 1645, 1)],
     },
-    deco: { wall: [[268, 800, 80, 92], [676, 740, 70, 110]], floor: [[190, 1250, 100], [720, 1230, 110, true], [560, 1700, 110]] },
+    deco: { wall: [[268, 795, 96, 112], [676, 742, 80, 120]], floor: [[716, 1238, 160, true], [560, 1680, 170, false, 140], [872, 1418, 120, true]] },
   },
 };
 

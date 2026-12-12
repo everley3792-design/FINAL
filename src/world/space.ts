@@ -92,9 +92,33 @@ export function walkable(x: number, y: number, place: Place = 'out', margin = 0)
   return true;
 }
 
-export function clearPath(x0: number, y0: number, x1: number, y1: number, place: Place = 'out'): boolean {
-  const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 24));
-  for (let i = 1; i <= n; i++) if (!walkable(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n, place)) return false;
+/**
+ * One waypoint around whatever blocks the straight line (no full
+ * pathfinding: in these rooms and streets one turn is always enough).
+ * Candidates on a coarse grid, nearest total distance first.
+ */
+export function detour(x0: number, y0: number, x1: number, y1: number, place: Place = 'out'): { x: number; y: number } | null {
+  const b = BOUNDS[place];
+  if (!b || !walkable(x1, y1, place)) return null;
+  const pts: [number, number, number][] = [];
+  const N = 12, M = 8;
+  for (let i = 0; i <= N; i++) for (let j = 0; j <= M; j++) {
+    const x = b.l + ((b.r - b.l) * i) / N, y = b.t + ((b.b - b.t) * j) / M;
+    pts.push([x, y, Math.hypot(x - x0, y - y0) + Math.hypot(x1 - x, y1 - y)]);
+  }
+  pts.sort((p, q) => p[2] - q[2]);
+  // the nearest few dozen are plenty, and keep a blocked walk from costing a frame
+  for (const [x, y] of pts.slice(0, 40)) if (walkable(x, y, place, 16) && clearPath(x0, y0, x, y, place, 10, 16) && clearPath(x, y, x1, y1, place, 10)) return { x, y };
+  return null;
+}
+
+export function clearPath(x0: number, y0: number, x1: number, y1: number, place: Place = 'out', margin = 0, skip = 0): boolean {
+  // fine enough not to step over a thin obstacle (a wardrobe is ~28 units deep)
+  const L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(2, Math.ceil(L / 10));
+  for (let i = 1; i <= n; i++) {
+    if ((L * i) / n < skip) continue; // where we stand now may already be close to something
+    if (!walkable(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n, place, i === n ? 0 : margin)) return false;
+  }
   return true;
 }
 

@@ -7,6 +7,7 @@ import type { Settings } from '../core/save';
 import { DailyPanel } from './Daily';
 import { PieMenu } from './PieMenu';
 import { CamBar } from './CamBar';
+import { DecorDock } from './Decor';
 import { Guide } from './Guide';
 import { Onboarding } from './onboard/Onboarding';
 import { Creator } from './onboard/Creator';
@@ -57,18 +58,20 @@ export function App() {
   const statusId = game.statusOf.value;
 
   const [editHome, setEditHome] = useState(false);
+  const [decor, setDecor] = useState(false);
   const phase = game.phase.value;
   // Android back button closes the open sheet first
   useEffect(() => {
     const onBack = (e: Event) => {
       if (editHome) { setEditHome(false); e.preventDefault(); }
+      else if (decor) { setDecor(false); e.preventDefault(); }
       else if (panel) { setPanel(null); setTab('home'); e.preventDefault(); }
     };
     const onScene = () => { setPanel(null); setTab('home'); game.statusOf.value = null; game.menu.value = null; };
     window.addEventListener('ocs:back', onBack);
     window.addEventListener('ocs:scene', onScene);
     return () => { window.removeEventListener('ocs:back', onBack); window.removeEventListener('ocs:scene', onScene); };
-  }, [panel, editHome]);
+  }, [panel, editHome, decor]);
   const go = (t: Tab) => {
     game.haptic(6);
     if (t === 'daily') game.guideEvent('daily');
@@ -83,6 +86,7 @@ export function App() {
   if (phase === 'loading') return null;
   if (phase === 'onboard') return <Onboarding />;
   if (editHome) return <HomeEditor onClose={() => setEditHome(false)} />;
+  if (decor) return <div class="hud"><DecorDock onClose={() => setDecor(false)} onShop={() => { setDecor(false); game.shopAt.value = 'furn'; go('world'); }} /></div>;
 
   return (
     <div class={`hud ${game.theater.view.value ? 'cine' : ''}`}>
@@ -121,7 +125,7 @@ export function App() {
         ))}
       </nav>
 
-      {tab === 'home' && <CamBar />}
+      {tab === 'home' && <CamBar onDecor={() => { game.haptic(6); setDecor(true); }} />}
       {tab === 'home' && !statusId && <Guide />}
       <PieMenu />
       <FurnMenu />

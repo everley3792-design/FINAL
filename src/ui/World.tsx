@@ -8,7 +8,7 @@ import { CRAFTS, GOOD } from '../econ/goods';
 import { canMake, growth, ITEM, ITEMS, KIND_ZH, progress, RECIPES, STAGE_ZH, stageOf, stuff, type ItemKind } from '../sim/items';
 
 export function WorldPanel({ onGo }: { onGo: () => void }) {
-  const [view, setView] = useState<'places' | 'shop' | 'dex' | 'home'>('places');
+  const [view, setView] = useState<'places' | 'shop' | 'dex' | 'home'>(game.shopAt.value ? 'shop' : 'places');
   const seg = (
     <div class="seg daily-seg" role="tablist">
       {([['places', '地點'], ['shop', '商店'], ['dex', '圖鑑'], ['home', '菜園']] as const).map(([k, l]) => (

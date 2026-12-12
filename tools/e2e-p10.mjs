@@ -163,13 +163,23 @@ check('saver mode turns them off', (await G(() => window.OCS.stage.critters.coun
 const peak = async () => { let m = 0; for (let i = 0; i < 24; i++) { await page.waitForTimeout(250); m = Math.max(m, await G(() => window.OCS.stage.sparks)); } return m; };
 await at(7, 20, 21);
 await G(() => window.OCS.stage.setView('plaza'));
+// one burst's spark count is set by the budget; the sky itself is random, so
+// peaks are only checked for "fireworks are happening at all"
+const burst = () => G(() => { const s = window.OCS.stage, fw = s.fireworks, a = fw.active; fw.burst(200, 200, 0xffffff, false, s.budget.particles); return fw.active - a; });
 const saverSparks = await peak();
+const saverBurst = await burst();
 await G(() => window.OCS.updateSettings({ quality: 'quality' }));
+await page.waitForTimeout(300);
 const fullSparks = await peak();
-check('fireworks are lighter in saver mode', saverSparks < fullSparks && fullSparks > 0, `${saverSparks} < ${fullSparks}`);
+const fullBurst = await burst();
+check('fireworks go up in both modes', saverSparks > 0 && fullSparks > 0, `peaks ${saverSparks} / ${fullSparks}`);
+check('fireworks are lighter in saver mode', saverBurst > 0 && saverBurst < fullBurst, `a burst is ${saverBurst} sparks vs ${fullBurst}`);
 await G(() => window.OCS.updateSettings({ reducedMotion: 'on' }));
-await page.waitForTimeout(2500);
-check('reduced motion: no fireworks, no critters', (await G(() => window.OCS.stage.sparks + window.OCS.stage.critters.count)) === 0);
+// nothing new goes up; whatever was already in the air burns out
+let left = -1;
+for (let i = 0; i < 40 && left !== 0; i++) { await page.waitForTimeout(250); left = await G(() => window.OCS.stage.sparks + window.OCS.stage.critters.count); }
+const lateLaunch = await G(async () => { await new Promise((r) => setTimeout(r, 3000)); return window.OCS.stage.sparks; });
+check('reduced motion: no fireworks, no critters', left === 0 && lateLaunch === 0, `left ${left}, after 3 s ${lateLaunch}`);
 await G(() => window.OCS.updateSettings({ reducedMotion: 'off' }));
 
 // ---- soak: fast-forwarded life, views switching, panels opening — nothing may grow without bound

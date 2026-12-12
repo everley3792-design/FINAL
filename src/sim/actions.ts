@@ -28,6 +28,8 @@ export interface WorldView {
   gather?: boolean;
   /** V2: usable decoration standing in the house (piece ids) */
   deco?: ReadonlySet<string>;
+  /** usable pieces put in place in the last two days (new things get tried) */
+  decoNew?: ReadonlySet<string>;
 }
 
 export type Social = 'chat' | 'play' | 'care' | 'share' | 'makeup';

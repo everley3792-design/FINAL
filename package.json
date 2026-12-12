@@ -9,7 +9,7 @@
     "test": "vitest run",
     "perf": "node tools/perf-budget.mjs && node tools/perf-budget.mjs --cpu=4",
     "accept": "tsc --noEmit && vitest run && vite build && npm run e2e && npm run perf",
-    "e2e": "node tools/e2e-p2.mjs && node tools/e2e-p3.mjs && node tools/e2e-view.mjs && node tools/e2e-p4.mjs && node tools/e2e-p5.mjs && node tools/e2e-p6.mjs && node tools/e2e-p7.mjs && node tools/e2e-p8.mjs && node tools/e2e-p9.mjs && node tools/e2e-p10.mjs",
+    "e2e": "node tools/e2e-p2.mjs && node tools/e2e-p3.mjs && node tools/e2e-view.mjs && node tools/e2e-p4.mjs && node tools/e2e-p5.mjs && node tools/e2e-p6.mjs && node tools/e2e-p7.mjs && node tools/e2e-p8.mjs && node tools/e2e-p9.mjs && node tools/e2e-p10.mjs && node tools/e2e-v2.mjs",
     "art": "node tools/extract-legacy-art.mjs",
     "android": "npm run build && cd android && ./gradlew assembleDebug",
     "android:test": "cd android && ./gradlew testDebugUnitTest"

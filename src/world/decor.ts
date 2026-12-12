@@ -135,16 +135,16 @@ export const DECO: DecoDef[] = [
   D({ id: 'fig', name: '琴葉榕', icon: '🪴', kind: 'floor', style: 'natural', comfort: 1, beauty: 3, price: 200, desc: '大大的葉子，角落一下就有了生氣。', art: A.ART_FIG, w: 90, tags: ['garden', 'nature'] }),
   D({ id: 'lantern', name: '紙燈籠落地燈', icon: '🏮', kind: 'floor', style: 'elegant', comfort: 2, beauty: 2, price: 190, desc: '晚上點亮，光線像月亮一樣柔。', art: A.ART_LANTERN, w: 62, glow: { dx: 0, dy: -150, r: 2.4 }, tags: ['night', 'cozy'] }),
   // ---------------------------------------------------------- wall
-  D({ id: 'pic_landscape', name: '風景畫', icon: '🖼️', kind: 'wall', style: 'natural', comfort: 0, beauty: 1, price: 80, desc: '小山、太陽、一片草地。最早就掛在家裡的畫。', art: A.ART_LANDSCAPE, w: 92, starter: true }),
-  D({ id: 'pic_cat', name: '貓咪肖像', icon: '🐾', kind: 'wall', style: 'cute', comfort: 0, beauty: 2, price: 140, desc: '金色橢圓畫框裡，一隻戴紅領巾的貓瞇著眼。', art: A.ART_CATPIC, w: 72 }),
-  D({ id: 'cuckoo', name: '咕咕鐘', icon: '🕰️', kind: 'wall', style: 'retro', comfort: 1, beauty: 2, price: 220, desc: '整點會跑出一隻小鳥叫「咕咕」。', art: A.ART_CUCKOO, w: 66 }),
-  D({ id: 'wreath', name: '乾燥花圈', icon: '💐', kind: 'wall', style: 'natural', comfort: 1, beauty: 2, price: 130, desc: '尤加利葉和小花編的，會一直香香的。', art: A.ART_WREATH, w: 86 }),
-  D({ id: 'mirror', name: '金框圓鏡', icon: '🪞', kind: 'wall', style: 'elegant', comfort: 0, beauty: 3, price: 240, desc: '一圈小金珠的鏡框，出門前會照一下。', art: A.ART_MIRROR, w: 76, tags: ['style'] }),
-  D({ id: 'garland', name: '星星燈串', icon: '✨', kind: 'wall', style: 'cute', comfort: 1, beauty: 2, price: 120, desc: '一串彩色星星，晚上會一閃一閃的。', art: A.ART_GARLAND, w: 150, glow: { dx: 0, dy: -24, r: 2.6 }, tags: ['stars', 'night'] }),
-  D({ id: 'hangplant', name: '吊掛綠蘿', icon: '🌿', kind: 'wall', style: 'natural', comfort: 1, beauty: 2, price: 110, desc: '用麻繩編的吊籃，藤蔓垂得長長的。', art: A.ART_HANGPLANT, w: 66, tags: ['garden', 'nature'] }),
-  D({ id: 'oldmap', name: '舊航海圖', icon: '🗺️', kind: 'wall', style: 'retro', comfort: 0, beauty: 2, price: 160, desc: '虛線一路畫到一個打叉的地方。', art: A.ART_MAP, w: 104, tags: ['explore'] }),
-  D({ id: 'tapestry', name: '編織掛毯', icon: '🧶', kind: 'wall', style: 'cozy', comfort: 1, beauty: 2, price: 150, desc: '手織的幾何圖案，下面垂著流蘇。', art: A.ART_TAPESTRY, w: 76, tags: ['craft', 'cozy'] }),
-  D({ id: 'dart', name: '飛鏢靶', icon: '🎯', kind: 'wall', style: 'retro', comfort: 0, beauty: 0, price: 150, desc: '三支飛鏢，誰都想試試看能不能射中紅心。', art: A.ART_DART, w: 70, act: 'deco_darts', use: { dx: 0, dy: 0, face: 1 }, tags: ['play', 'games', 'compete'] }),
+  D({ id: 'pic_landscape', name: '風景畫', icon: '🖼️', kind: 'wall', style: 'natural', comfort: 0, beauty: 1, price: 80, desc: '小山、太陽、一片草地。最早就掛在家裡的畫。', art: A.ART_LANDSCAPE, w: 100, starter: true }),
+  D({ id: 'pic_cat', name: '貓咪肖像', icon: '🐾', kind: 'wall', style: 'cute', comfort: 0, beauty: 2, price: 140, desc: '金色橢圓畫框裡，一隻戴紅領巾的貓瞇著眼。', art: A.ART_CATPIC, w: 84 }),
+  D({ id: 'cuckoo', name: '咕咕鐘', icon: '🕰️', kind: 'wall', style: 'retro', comfort: 1, beauty: 2, price: 220, desc: '整點會跑出一隻小鳥叫「咕咕」。', art: A.ART_CUCKOO, w: 84 }),
+  D({ id: 'wreath', name: '乾燥花圈', icon: '💐', kind: 'wall', style: 'natural', comfort: 1, beauty: 2, price: 130, desc: '尤加利葉和小花編的，會一直香香的。', art: A.ART_WREATH, w: 98 }),
+  D({ id: 'mirror', name: '金框圓鏡', icon: '🪞', kind: 'wall', style: 'elegant', comfort: 0, beauty: 3, price: 240, desc: '一圈小金珠的鏡框，出門前會照一下。', art: A.ART_MIRROR, w: 92, tags: ['style'] }),
+  D({ id: 'garland', name: '星星燈串', icon: '✨', kind: 'wall', style: 'cute', comfort: 1, beauty: 2, price: 120, desc: '一串彩色星星，晚上會一閃一閃的。', art: A.ART_GARLAND, w: 170, glow: { dx: 0, dy: -24, r: 2.6 }, tags: ['stars', 'night'] }),
+  D({ id: 'hangplant', name: '吊掛綠蘿', icon: '🌿', kind: 'wall', style: 'natural', comfort: 1, beauty: 2, price: 110, desc: '用麻繩編的吊籃，藤蔓垂得長長的。', art: A.ART_HANGPLANT, w: 82, tags: ['garden', 'nature'] }),
+  D({ id: 'oldmap', name: '舊航海圖', icon: '🗺️', kind: 'wall', style: 'retro', comfort: 0, beauty: 2, price: 160, desc: '虛線一路畫到一個打叉的地方。', art: A.ART_MAP, w: 124, tags: ['explore'] }),
+  D({ id: 'tapestry', name: '編織掛毯', icon: '🧶', kind: 'wall', style: 'cozy', comfort: 1, beauty: 2, price: 150, desc: '手織的幾何圖案，下面垂著流蘇。', art: A.ART_TAPESTRY, w: 90, tags: ['craft', 'cozy'] }),
+  D({ id: 'dart', name: '飛鏢靶', icon: '🎯', kind: 'wall', style: 'retro', comfort: 0, beauty: 0, price: 150, desc: '三支飛鏢，誰都想試試看能不能射中紅心。', art: A.ART_DART, w: 84, act: 'deco_darts', use: { dx: 0, dy: 0, face: 1 }, tags: ['play', 'games', 'compete'] }),
   // ---------------------------------------------------------- table top
   D({ id: 'vase_daisy', name: '小雛菊花瓶', icon: '🌼', kind: 'table', style: 'natural', comfort: 0, beauty: 1, price: 60, desc: '玻璃瓶裡插了三朵雛菊。', art: A.ART_VASE, w: 34, starter: true, tags: ['garden'] }),
   D({ id: 'candles', name: '三燭台', icon: '🕯️', kind: 'table', style: 'elegant', comfort: 1, beauty: 2, price: 120, desc: '晚餐時點起來，桌邊的人都變好看了。', art: A.ART_CANDLES, w: 46, glow: { dx: 0, dy: -40, r: 1.8 }, tags: ['night', 'romance'] }),
@@ -167,6 +167,8 @@ export interface DecoState {
   set: Partial<Record<SlotId, string>>;
   /** the day each piece was last put in place */
   at: Record<string, number>;
+  /** the day the household last reacted to each piece (moving it around doesn't start the chatter again) */
+  seen?: Record<string, number>;
 }
 
 export const STARTER: Partial<Record<SlotId, string>> = { w0: 'pic_landscape', t0: 'vase_daisy' };
@@ -251,7 +253,8 @@ export interface HomeScore {
   n: number;
 }
 
-const LV = [2, 5, 9, 14, 20];
+/** star thresholds: the starter room is one star; a full, matched room reaches five */
+const LV = [3, 8, 14, 21, 29];
 const lv = (v: number) => LV.filter((t) => v >= t).length;
 
 export function homeScore(doc: LifeDoc): HomeScore {
@@ -331,7 +334,13 @@ export interface Placed {
   use?: { x: number; y: number; face: 1 | -1; elev?: number };
 }
 
-type LayoutLike = { furniture: [string, number, number, number, boolean?][]; deco: { wall: [number, number, number, number][]; floor: [number, number, number, boolean?][] } };
+/** Keep a standing point on the room floor (the trapezoid 200–800 at the back, 95–905 at the front), clear of its edges. */
+function onFloor(x: number, y: number): { x: number; y: number } {
+  const yy = Math.max(1160, Math.min(1712, y)), f = (yy - 1130) / 600;
+  return { x: Math.round(Math.max(158, 200 - 105 * f + 22, Math.min(842, 800 + 105 * f - 22, x))), y: Math.round(yy) };
+}
+
+type LayoutLike = { furniture: [string, number, number, number, boolean?][]; deco: { wall: [number, number, number, number][]; floor: [number, number, number, boolean?, number?][] } };
 
 /** Lay the placed pieces into a room layout (pure; the stage draws, the sim walks to `use`). */
 export function arrange(layout: LayoutLike, set: Partial<Record<SlotId, string>>): Placed[] {
@@ -351,10 +360,10 @@ export function arrange(layout: LayoutLike, set: Partial<Record<SlotId, string>>
     } else if (def.kind === 'floor') {
       const at = layout.deco.floor[+slot.slice(1)];
       if (!at) continue;
-      const [x, y, mw, left] = at;
-      const w = Math.min(def.w ?? vw, mw), k = w / (def.w ?? vw), sgn = left ? -1 : 1;
+      const [x, y, mw, left, mh] = at;
+      const w = Math.min(def.w ?? vw, mw, mh ? (mh * vw) / vh : Infinity), k = w / (def.w ?? vw), sgn = left ? -1 : 1;
       const p: Placed = { def, slot, x, y, w, flip: !!left, z: def.flat ? -100000 + y : y };
-      if (def.use) p.use = { x: Math.round(x + def.use.dx * k * sgn), y: Math.round(y + def.use.dy * k), face: ((def.use.face ?? 1) * sgn) as 1 | -1, ...(def.use.elev ? { elev: Math.round(def.use.elev * k) } : {}) };
+      if (def.use) p.use = { ...onFloor(x + def.use.dx * k * sgn, y + def.use.dy * k), face: ((def.use.face ?? 1) * sgn) as 1 | -1, ...(def.use.elev ? { elev: Math.round(def.use.elev * k) } : {}) };
       out.push(p);
     } else if (def.kind === 'table') {
       const t = layout.furniture.find((f) => f[0] === 'table');

@@ -7,7 +7,7 @@
 import { Container, Graphics, Text } from 'pixi.js';
 import type { CharacterRecord } from '../sim/character';
 import type { Body, Face, Pose, Rig } from '../render/rig';
-import { clearPath, persp, randomSpot, walkable, type Place } from './space';
+import { clearPath, detour, persp, randomSpot, walkable, type Place } from './space';
 import { SPOT } from './spots';
 import { arrival, LOC } from './locations';
 
@@ -26,7 +26,8 @@ export interface ActorCtx {
 }
 
 export type Command = (
-  | { k: 'walk'; x: number; y: number }
+  /** `via`: already routed (a detour leg, or the leg after one); `stuck`: rerouted once after getting stuck */
+  | { k: 'walk'; x: number; y: number; via?: boolean; stuck?: boolean }
   | { k: 'hop' }
   | { k: 'sit'; dur?: number }
   | { k: 'sleep'; dur?: number }
@@ -112,6 +113,9 @@ export class Actor {
     return (105 + slider(this.rec, 'pace') * 80 + slider(this.rec, 'lively') * 35) * this.speedMul * persp(this.y, this.place);
   }
 
+  /** seconds spent close to a walk target without getting closer */
+  private stall = 0;
+
   /** Tag of the running or queued plan (undefined = idle / untagged). */
   get curTag(): string | undefined {
     return this.cur?.tag ?? this.queue[0]?.tag;
@@ -137,6 +141,7 @@ export class Actor {
     if (this.cur) this.lastEnd = { tag: this.cur.tag, ok };
     this.cur = null;
     this.timer = 0;
+    this.stall = 0;
     if (this.body !== 'sleep') this.body = 'idle';
   }
 
@@ -239,6 +244,12 @@ export class Actor {
       this.cur = this.queue.shift()!;
       this.timer = 0;
       if (this.cur.k === 'wake') { this.wake(); this.cur = null; }
+      // something in the way (a wardrobe, a stall): go around it via one waypoint
+      const w = this.cur;
+      if (w?.k === 'walk' && !w.via && !clearPath(this.x, this.y, w.x, w.y, this.place, 6, 16)) {
+        const p = detour(this.x, this.y, w.x, w.y, this.place);
+        if (p) { this.queue.unshift({ ...w, via: true }); this.cur = { k: 'walk', x: p.x, y: p.y, tag: w.tag, via: true }; }
+      }
     }
     const c = this.cur;
     this.timer += dt;
@@ -251,6 +262,9 @@ export class Actor {
         case 'walk': {
           const dx = c.x - this.x, dy = c.y - this.y, d = Math.hypot(dx, dy);
           if (d < 6 || this.timer > 30) { this.end(d < 40); break; }
+          // nearly there but held off (someone else is standing on the spot): close enough
+          this.stall = d < 44 && Math.hypot(this.vx, this.vy) < 30 ? this.stall + dt : 0;
+          if (this.stall > 0.7) { this.end(true); break; }
           const sp = this.speed * Math.min(1, d / 70 + 0.25);
           tvx = (dx / d) * sp;
           tvy = (dy / d) * sp;
@@ -314,7 +328,15 @@ export class Actor {
     if (walkable(nx, ny, pl)) { this.x = nx; this.y = ny; }
     else if (walkable(nx, this.y, pl)) { this.x = nx; this.vy = 0; }
     else if (walkable(this.x, ny, pl)) { this.y = ny; this.vx = 0; }
-    else { this.vx = this.vy = 0; if (c?.k === 'walk' && this.timer > 0.6) this.end(false); }
+    else {
+      this.vx = this.vy = 0;
+      if (c?.k === 'walk' && this.timer > 0.6) {
+        // stuck against something: once per walk, look for a way around from here
+        const p = !c.stuck ? detour(this.x, this.y, c.x, c.y, this.place) : null;
+        if (p) { this.queue.unshift({ ...c, via: true, stuck: true }); this.cur = { k: 'walk', x: p.x, y: p.y, tag: c.tag, via: true, stuck: true }; this.timer = 0; }
+        else this.end(false);
+      }
+    }
     if (this.body === 'walk' && Math.abs(this.vx) > 30 && Math.abs(this.vx) > Math.abs(this.vy) * 0.35) this.facing = Math.sign(this.vx);
 
     this.lookT -= dt;

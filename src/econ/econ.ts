@@ -12,6 +12,7 @@ import type { LifeDoc } from '../sim/life';
 import { gain, ITEM, RECIPES, stuff } from '../sim/items';
 import { CRAFTS, GOOD, GOODS, type GoodDef } from './goods';
 import { track } from './tally';
+import { DECO_BY, decoOf, owned } from '../world/decor';
 
 export type TxFail = 'duplicate' | 'insufficient' | 'missing' | 'invalid' | 'not_ready' | 'owned' | 'unavailable';
 export type TxResult = { ok: true } | { ok: false; reason: TxFail; msg: string };
@@ -126,4 +127,15 @@ export function sell(save: SaveDoc, id: string, n: number, day: number, now: num
   if (!Number.isInteger(n) || n < 1) return fail('invalid', '數量不正確');
   const lf = life(save);
   return transact(save, `sell:${now}:${id}:${save.ledger.log.length}`, `賣出${nameOf(id)}`, { coins: v * n, items: { [id]: -n }, also: () => track(lf, day, 'sell', n) }, now, day);
+}
+
+// ---------------------------------------------------------------- decoration (V2)
+
+/** Buy a piece of decoration: owned once, ever (the receipt is the piece itself). */
+export function buyDeco(save: SaveDoc, id: string, day: number, now: number): TxResult {
+  const def = DECO_BY.get(id);
+  if (!def) return fail('invalid', '不認得這件家具');
+  const lf = life(save);
+  if (owned(lf, id)) return fail('owned', `已經有${def.name}了`);
+  return transact(save, `deco:${id}`, `購買${def.name}`, { coins: -def.price, also: () => { decoOf(lf).own.push(id); track(lf, day, 'buy', 1); } }, now, day);
 }

@@ -11,6 +11,7 @@ import { applyLegacyLife, legacyItems } from './core/legacyLife';
 import { openRasterCache, pruneRasterCache } from './render/rastercache';
 import { demoCharacters, type CharacterRecord } from './sim/character';
 import { Actor, clearPath, walkable, type Command } from './world/actor';
+import { detour } from './world/space';
 import { SpriteRig, type Rig } from './render/rig';
 import { LegacyCatRig } from './render/catrig';
 import type { Place } from './world/space';
@@ -27,7 +28,8 @@ import { Theater } from './theater';
 import { newLifeDoc } from './sim/life';
 import { native, parseEvents, summarize } from './bridge/native';
 import { bakeAtlas, type PetAtlas } from './bridge/atlas';
-import { buy as shopBuy, sell as shopSell, transact, nameOf, iconOf, type TxResult } from './econ/econ';
+import { buy as shopBuy, buyDeco, sell as shopSell, transact, nameOf, iconOf, type TxResult } from './econ/econ';
+import { clear as clearSlot, decoOf, DECO_BY, decoSpot, freeSlot, place as placeIn, SLOT_ZH, type SlotId } from './world/decor';
 import { board, claim as claimQuest } from './econ/quests';
 import { giftable, giftEffect, taste, TASTE_ICON, WISH_REWARD, type Taste } from './econ/gifts';
 import { listItem, tickStall, unlist } from './econ/workshop';
@@ -101,6 +103,8 @@ export class Game {
   view = signal<{ place: Place; mode: CamMode }>({ place: 'out', mode: 'follow' });
   /** short message at the bottom (transactions, rewards, refusals with the reason) */
   toast = signal<{ text: string; kind: 'ok' | 'warn' | 'gift'; id: number } | null>(null);
+  /** open the 世界 sheet straight on a shop tab (set before opening it) */
+  shopAt = signal<'furn' | null>(null);
   /** camera shutter (bumped per photo; the UI flashes) */
   flash = signal(0);
   /** finished, unclaimed quests (nav badge) */
@@ -138,7 +142,7 @@ export class Game {
     const budget = budgetFor(doc.settings);
     const t0 = performance.now();
     await openRasterCache();
-    await this.stage.init(worldHost, budget, doc.home);
+    await this.stage.init(worldHost, budget, doc.home, doc.life?.deco?.set ?? null);
     const t1 = performance.now();
     this.stage.setReducedMotion(this.reducedMotion());
     for (const rec of doc.characters) if (rec.onIsland) await this.spawn(rec);
@@ -320,7 +324,7 @@ export class Game {
         if (!walkable(p.x, p.y, place)) { a.command({ k: 'hop' }); return; }
         a.command({ k: 'walk', x: p.x, y: p.y });
         this.guideEvent('walk');
-        if (!clearPath(a.x, a.y, p.x, p.y, place)) a.say('嗯……那邊好像過不去？', 2);
+        if (!clearPath(a.x, a.y, p.x, p.y, place) && !detour(a.x, a.y, p.x, p.y, place)) a.say('嗯……那邊好像過不去？', 2);
       },
       pan: (dx, dy) => { this.menu.value = null; st.pan(dx, dy); },
       zoom: (f, x, y) => { this.menu.value = null; st.zoomAt(f, x, y); },
@@ -509,6 +513,64 @@ export class Game {
   furnDo(k: FurnKey, act: FurnAct) {
     applyFurn(this.sim.doc, k, act);
     this.stage.paintFurn(this.sim.doc);
+    this.lifeVer.value++;
+    this.save();
+  }
+
+  // ---------------------------------------------------------- decoration (V2)
+
+  /** The household's decoration: what is owned and what stands where. */
+  deco() { return decoOf(this.sim.doc); }
+
+  /** Decorating: the whole room in view above the dock (`inset`: the dock's height on screen). */
+  decorView(on: boolean, inset = 0) {
+    if (!on) { this.stage.inset = 0; return; }
+    this.stage.setView('home');
+    this.stage.frameAt(500, 1160, 0.9, inset);
+  }
+
+  /** Buy a piece; it goes straight into an empty spot when there is one. */
+  buyDeco(id: string) {
+    const def = DECO_BY.get(id);
+    if (!this.settle(buyDeco(this.doc, id, this.day(), this.clock.now()), undefined, 'spend') || !def) return false;
+    const slot = freeSlot(this.sim.doc, id);
+    if (slot && this.placeDeco(slot, id, true)) this.say(`買了${def.name}，已經放進家裡（${SLOT_ZH(slot)}）`);
+    else this.say(`買了${def.name}，打開「佈置」把它換上吧`);
+    return true;
+  }
+
+  /** Put an owned piece in a slot (moving it if it stood elsewhere). */
+  placeDeco(slot: SlotId, id: string, quiet = false) {
+    const before = { ...decoOf(this.sim.doc).set };
+    const r = placeIn(this.sim.doc, slot, id, this.day());
+    if (!r.ok) { if (!quiet) { this.say(r.msg ?? '放不下', 'warn'); sound.play('warn'); } return false; }
+    this.decoChanged(before);
+    // only a piece that just came into the room gets everyone talking (moving one around doesn't)
+    if (!Object.values(before).includes(id)) this.sim.decoPlaced(id);
+    if (!quiet) { sound.play('pop'); this.haptic(8); }
+    return true;
+  }
+
+  /** Take whatever is in a slot back out (it stays owned). */
+  clearDeco(slot: SlotId) {
+    const before = { ...decoOf(this.sim.doc).set };
+    if (!clearSlot(this.sim.doc, slot)) return false;
+    this.decoChanged(before);
+    sound.play('pop');
+    this.haptic(6);
+    return true;
+  }
+
+  /** Redraw the room; anyone busy with a piece that moved or left stops what they were doing there. */
+  private decoChanged(before: Partial<Record<SlotId, string>>) {
+    const now = decoOf(this.sim.doc).set;
+    const moved = new Set<string>();
+    for (const [slot, id] of Object.entries(before)) if (id && now[slot as SlotId] !== id) moved.add(decoSpot(id));
+    for (const a of this.stage.actors) {
+      const spot = this.sim.life(a.rec.id)?.act?.spot;
+      if (spot && moved.has(spot)) a.command({ k: 'wave' });
+    }
+    void this.stage.setDeco(now);
     this.lifeVer.value++;
     this.save();
   }

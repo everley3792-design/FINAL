@@ -3,12 +3,11 @@
  * rendering), owns the LifeDoc, and turns Utility-AI choices into generic
  * actor commands. Rendering never decides anything; the sim never draws.
  */
-import { dayOf, type GameClock } from '../core/clock';
+import { dayOf, hash01, type GameClock } from '../core/clock';
 import type { CharacterRecord } from './character';
 import { Actor, clearPath, randomSpot, walkable } from '../world/actor';
 import { SPOT, usableDeco } from '../world/spots';
-import { DECO_BY, homeScore, opinion, owned, reaction, wantFor } from '../world/decor';
-import { seeded } from '../econ/econ';
+import { DECO_BY, decoOf, homeScore, opinion, owned, reaction, wantFor } from '../world/decor';
 import { ACTION, indoor, narrate, placeOf, type ActionDef, type WorldView } from './actions';
 import type { Place } from '../world/space';
 import { isOpen, isOutdoor, linkOf, LOC_IDS as TOWN_PLACES, NEXT, pathTo } from '../world/locations';
@@ -17,7 +16,7 @@ import {
   addMoodlet, clamp, dailyHealth, emotion, fadeMemories, growthCheck, newCharLife, NEEDS, pruneMoodlets, rel, remember, tickNeeds,
   type CharLife, type Identity, type JournalEntry, type LifeDoc, type Need, type Rel,
 } from './life';
-import { derivePersonality, gaitParams } from './personality';
+import { derivePersonality, gaitParams, hashStr } from './personality';
 import {
   avoids, chatBeat, compat01, dailySocial, duePlans, fight, grow, keepPlan, makeUp, meet, nameFor, relOf, resolveRel, setIdentity, stateOf, witnessJealousy,
   type SocialCtx,
@@ -205,7 +204,14 @@ export class Sim {
   world(): WorldView {
     const hour = this.clock.hour();
     const f = festivalOn(this.clock.date());
-    return { hour, weather: this.clock.weather(), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: this.clock.date().getDay(), day: this.clock.dayIndex(), fest: f?.id ?? null, gather: gathering(f, hour), deco: usableDeco(this.doc) };
+    const day = this.clock.dayIndex();
+    return { hour, weather: this.clock.weather(), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: this.clock.date().getDay(), day, fest: f?.id ?? null, gather: gathering(f, hour), ...this.decoView(day) };
+  }
+
+  /** The furniture the brain can use (and which of it is new). */
+  private decoView(day: number): { deco: Set<string>; decoNew: Set<string> } {
+    const deco = usableDeco(this.doc), at = this.doc.deco?.at ?? {};
+    return { deco, decoNew: new Set([...deco].filter((id) => (at[id] ?? -9) >= day - 1)) };
   }
 
   /**
@@ -214,10 +220,26 @@ export class Sim {
    * the strongest feelings go in the journal, and whoever had wished for it
    * is over the moon. A usable piece starts with their opinion as a taste.
    */
+  /** How much someone would like a piece (−1…1; a wished-for piece is 1). */
+  decoOpinion(id: string, pieceId: string): number {
+    const c = this.doc.chars[id], def = DECO_BY.get(pieceId);
+    if (!c || !def) return 0;
+    return mindOf(c).want?.id === pieceId ? 1 : opinion(c.pers.dims, this.prefsOf(id), def);
+  }
+
+  /** The piece someone is wishing for, if any. */
+  decoWant(id: string): string | undefined {
+    const c = this.doc.chars[id];
+    return c ? mindOf(c).want?.id : undefined;
+  }
+
   decoPlaced(id: string) {
     const def = DECO_BY.get(id);
     if (!def) return;
-    const now = this.clock.now();
+    const now = this.clock.now(), today = this.clock.dayIndex();
+    const seen = (decoOf(this.doc).seen ??= {});
+    if (seen[id] === today) { this.onChange?.(); return; }
+    seen[id] = today;
     let wrote = 0;
     for (const r of this.records()) {
       const c = this.doc.chars[r.id];
@@ -806,7 +828,8 @@ export class Sim {
       const m = mindOf(c);
       if (m.want && (owned(this.doc, m.want.id) || today - m.want.day > 10)) m.want = undefined;
       // drawn from its own day-and-character stream, so it never shifts the rest of the sim's luck
-      const wr = seeded(today * 7919 + [...r.id].reduce((h, ch) => h * 31 + ch.charCodeAt(0), 7));
+      let wn = 0;
+      const wr = () => hash01(hashStr(`${r.id}|want|${today}|${wn++}`));
       if (!m.want && wr() < 0.22) {
         const id = wantFor(c.pers.dims, this.prefsOf(r.id), m.goal?.id, (x: string) => owned(this.doc, x), wr);
         if (id) {
@@ -844,7 +867,7 @@ export class Sim {
       this.doc.lastTick = at; // brain recency checks read the doc's clock
       if (nights.includes(s)) dailySocial(ctx, ids);
       const fd = festivalOn(new Date(at));
-      const w: WorldView = { hour, weather: this.clock.weather(at), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: new Date(at).getDay(), day: dayOf(at), fest: fd?.id ?? null, gather: gathering(fd, hour) };
+      const w: WorldView = { hour, weather: this.clock.weather(at), season: this.clock.season(), night: hour < 5.5 || hour >= 19.5, dow: new Date(at).getDay(), day: dayOf(at), fest: fd?.id ?? null, gather: gathering(fd, hour), ...this.decoView(dayOf(at)) };
       const busy = new Set<string>();
       // where each one was this step: mostly home or the island, sometimes out in town (if it's open)
       const spot = (): Place => {

@@ -25,6 +25,7 @@ import { TRAIT } from './personality';
 import { stateOf } from './social';
 import { SPOT } from '../world/spots';
 import { isOpen } from '../world/locations';
+import { DECO, STYLE_ZH, styleTaste } from '../world/decor';
 
 // ------------------------------------------------------------------ types
 
@@ -335,6 +336,9 @@ export function drive(c: CharLife, a: ActionDef, w: WorldView, partner?: string)
     }
   }
   k *= 1 + (m.taste?.[a.id] ?? 0);
+  // a piece of furniture that just arrived gets tried out
+  const piece = PIECE_OF.get(a.id);
+  if (piece && w.decoNew?.has(piece.id)) k *= 1.5 + d.curious * 0.4 + d.impulsive * 0.2;
   if (isBoring(a)) {
     let b = m.bore?.[a.id] ?? 0;
     for (const t of a.tags) if (LEISURE.includes(t)) b += (m.bore?.['#' + t] ?? 0) * 0.5;
@@ -347,6 +351,9 @@ export function drive(c: CharLife, a: ActionDef, w: WorldView, partner?: string)
 }
 
 // ------------------------------------------------------------------ reasons
+
+/** the piece of furniture an action belongs to */
+const PIECE_OF = new Map(DECO.filter((x) => x.act).map((x) => [x.act!, x]));
 
 const NEED_WHY: Record<Need, string> = {
   hunger: '肚子餓了', energy: '有點累了', fun: '覺得好無聊', social: '想找人說說話', solitude: '想一個人靜一靜',
@@ -384,6 +391,11 @@ export function explain(self: string, c: CharLife, a: ActionDef, w: WorldView, d
   }
   if ((m?.taste?.[a.id] ?? 0) > 0.15) out.push([1.8, '最近很喜歡做這件事']);
   else if (!(c.counters['a:' + a.id] > 0) && !a.social && !a.req) out.push([1.2, '還沒試過，想試試看']);
+  const piece = PIECE_OF.get(a.id);
+  if (piece) {
+    if (w.decoNew?.has(piece.id)) out.push([2.3, `家裡新來了${piece.name}`]);
+    else if (styleTaste(c.pers.dims, prefs)[piece.style] > 0.3) out.push([1.3, `喜歡${piece.name}的${STYLE_ZH[piece.style]}感`]);
+  }
   if (a.id === 'rain_play') out.push([2.5, '下雨了！']);
   if (a.id === 'snow_play') out.push([2.5, '下雪了！']);
   const liked = a.tags.find((t) => (prefs[t] ?? 1) > 1.2 || traitLike(c, [t]) > 1.25);

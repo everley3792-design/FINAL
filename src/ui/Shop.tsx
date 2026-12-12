@@ -1,21 +1,23 @@
-/** 商店: buy (daily picks, festival goods, tools), sell, and the workshop stall. */
-import { useState } from 'preact/hooks';
+/** 商店: buy (daily picks, festival goods, tools), furniture, sell, and the workshop stall. */
+import { useEffect, useState } from 'preact/hooks';
 import { game } from '../game';
 import { bagOf, count, iconOf, nameOf, owns, shopToday, value } from '../econ/econ';
 import { GOOD_KIND_ZH, type GoodKind } from '../econ/goods';
 import { fair, MAX_LISTINGS, saleRate, stall } from '../econ/workshop';
 import { ITEM } from '../sim/items';
+import { FurnShop } from './Decor';
 
 export function ShopPanel() {
-  const [view, setView] = useState<'buy' | 'sell' | 'stall'>('buy');
+  const [view, setView] = useState<'buy' | 'furn' | 'sell' | 'stall'>(game.shopAt.value === 'furn' ? 'furn' : 'buy');
+  useEffect(() => { game.shopAt.value = null; }, []);
   return (
     <div class="shop">
       <div class="seg" role="tablist">
-        {([['buy', '購買'], ['sell', '賣出'], ['stall', '工坊']] as const).map(([k, l]) => (
+        {([['buy', '購買'], ['furn', '家具'], ['sell', '賣出'], ['stall', '工坊']] as const).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={view === k} class={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>
         ))}
       </div>
-      {view === 'buy' ? <Buy /> : view === 'sell' ? <Sell /> : <Stall />}
+      {view === 'buy' ? <Buy /> : view === 'furn' ? <FurnShop /> : view === 'sell' ? <Sell /> : <Stall />}
     </div>
   );
 }

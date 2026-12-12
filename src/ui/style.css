@@ -593,3 +593,54 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .mind .why li::before { content: '💭 '; }
 .mind .st-tags .pos { background: var(--accent-soft); }
 .mind .st-tags .neg { background: rgba(227, 130, 106, 0.16); }
+
+/* ---------------------------------------------------------------- V2 decoration */
+.decor { position: absolute; inset: 0; pointer-events: none; }
+.decor > * { pointer-events: auto; }
+.decor-dock {
+  position: absolute; left: 10px; right: 10px; bottom: calc(10px + var(--safe-b)); max-width: 560px; margin: 0 auto;
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 10px; border-radius: 26px;
+  background: var(--surface-solid); box-shadow: var(--shadow); animation: pop-in var(--dur-in) var(--ease);
+}
+.dd-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px 0 6px; }
+.dd-head .btn { flex: none; white-space: nowrap; padding: 0 16px; }
+.dd-score { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; }
+.dd-score span { display: inline-flex; align-items: center; gap: 4px; }
+.dd-score b { color: var(--ink-2); font-weight: 800; }
+.d-stars { font-size: 13px; letter-spacing: -1px; }
+.d-stars i { font-style: normal; color: var(--line); }
+.d-stars i.on { color: var(--gold); }
+.dd-style { font-style: normal; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); }
+.dd-slots, .dd-items, .d-tabs { overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.dd-slots::-webkit-scrollbar, .dd-items::-webkit-scrollbar, .d-tabs::-webkit-scrollbar { display: none; }
+.dd-slots { display: flex; gap: 6px; padding: 2px; margin: 0 -2px; }
+.dd-slot { flex: 0 0 auto; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px 5px; border-radius: 14px; background: var(--surface-2); }
+.dd-slot small { font-size: 10px; font-weight: 800; color: var(--ink-2); white-space: nowrap; }
+.dd-slot.on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.dd-slot.on small { color: var(--accent-text); }
+.dd-slot .d-th { width: 34px; height: 34px; }
+.d-th { width: 44px; height: 44px; object-fit: contain; display: grid; place-items: center; border-radius: 10px; flex: none; }
+.d-th.sw { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1); }
+.d-th.none { border: 2px dashed var(--line); color: var(--ink-2); font-weight: 800; font-size: 16px; }
+.dd-items { display: grid; grid-auto-flow: column; grid-auto-columns: 88px; gap: 8px; padding: 2px; margin: 0 -2px; }
+.dd-item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 4px 7px; min-height: 112px; border-radius: 16px; background: var(--surface-2); text-align: center; transition: transform var(--dur-out) var(--ease); }
+.dd-item:active { transform: scale(0.96); }
+.dd-item .d-th { width: 54px; height: 54px; }
+.dd-item b { font-size: 11.5px; line-height: 1.25; }
+.dd-item small { font-size: 10px; font-weight: 700; color: var(--ink-2); }
+.dd-item.on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.dd-item.more { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line); }
+.dd-fans { position: absolute; top: 6px; right: 8px; display: flex; }
+.dd-fans i { width: 12px; height: 12px; margin-left: -4px; border-radius: 50%; border: 1.5px solid var(--surface-solid); }
+.dd-fans i.want { box-shadow: 0 0 0 1.5px var(--love); }
+.dd-hint { min-height: 3.2em; padding: 0 6px; }
+.dd-hint b { color: var(--ink); }
+.d-tabs { display: flex; gap: 6px; padding-bottom: 2px; }
+.chip-btn { flex: none; min-height: 36px; padding: 0 12px; border-radius: 999px; background: var(--surface-2); font-size: 13px; font-weight: 800; color: var(--ink-2); }
+.chip-btn.on { background: var(--accent-soft); color: var(--accent-text); }
+.furn-shop { display: flex; flex-direction: column; gap: 10px; }
+.deco-row .d-th { width: 54px; height: 54px; }
+.d-chip { font-style: normal; font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 999px; background: var(--surface-solid); color: var(--ink-2); vertical-align: 1px; }
+.g-tx .d-meta { color: var(--accent-text); font-weight: 700; }
+.g-tx .d-fans { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.d-fans .want { color: var(--love); font-weight: 800; }

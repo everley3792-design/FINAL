@@ -60,7 +60,7 @@ const indoor = (id: LocId, name: string, blurb: string, hours: [number, number])
 
 export const LOCS: LocDef[] = [
   { id: 'out', name: '家園小島', outdoor: true, blurb: '大家的家。小屋、花圃、營火和看得到海的長椅。', bounds: { l: X(-0.6), r: X(1.6), t: Y(0.555), b: Y(1.1) }, floor: [], clamp: { l: X(-1.05), r: X(2.05), t: 0, b: Y(1.32) }, zoom: [0.45, 2.6], overview: { x: X(0.5), y: Y(0.84), z: 0.62 }, zoomIn: 1.4 },
-  { id: 'home', name: '小屋裡', outdoor: false, blurb: '暖暖的室內。', bounds: { l: 150, r: 850, t: 1150, b: 1700 }, floor: [[200, 1130], [800, 1130], [905, 1730], [95, 1730]], clamp: { l: 0, r: 1000, t: 480, b: 1800 }, zoom: [0.9, 2.4], overview: { x: 500, y: 1330, z: 0.95 }, zoomIn: 1.25 },
+  { id: 'home', name: '小屋裡', outdoor: false, blurb: '暖暖的室內。', bounds: { l: 150, r: 850, t: 1150, b: 1716 }, floor: [[200, 1130], [800, 1130], [905, 1730], [95, 1730]], clamp: { l: 0, r: 1000, t: 480, b: 1800 }, zoom: [0.9, 2.4], overview: { x: 500, y: 1330, z: 0.95 }, zoomIn: 1.25 },
   outdoor('plaza', '中央廣場', '噴水池、布告欄和一棵大鐘樹。島上的路都從這裡出發。'),
   outdoor('street', '商店街', '麵包店、雜貨店、花店和扭蛋機，盡頭是咖啡館和圖書館。'),
   outdoor('beach', '海灘', '白沙、潮池、棧橋和一把大陽傘。退潮時可以撿貝殼。'),

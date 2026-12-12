@@ -50,7 +50,8 @@ await page.waitForTimeout(1500);
 const hs = await G(() => { const s = window.OCS.stage, r = s.house.rect; return s.toScreen(r.x + r.w / 2, r.y + r.h / 2); });
 await page.mouse.click(hs.x, hs.y);
 await G(() => window.OCS.setCamMode('follow'));
-await page.waitForFunction((i) => window.OCS.actor(i).place === 'home', id, { timeout: 25000 }).catch(() => {});
+// characters spend time in town (V1): walking home from the library takes ~33 s
+await page.waitForFunction((i) => window.OCS.actor(i).place === 'home', id, { timeout: 45000 }).catch(() => {});
 await page.waitForTimeout(1200);
 check('house tap → character walks inside', (await G((i) => window.OCS.actor(i).place, id)) === 'home');
 check('follow camera goes inside', (await G(() => window.OCS.stage.viewPlace)) === 'home');
@@ -58,7 +59,7 @@ await page.screenshot({ path: path.join(out, 'view-inside-follow.png') });
 
 // indoor actions are visible at the furniture
 await G(() => { const g = window.OCS, as = g.stage.actors; as.forEach((a, i) => g.doAction(a.rec.id, ['eat_home', 'bath', 'tidy'][i])); });
-await page.waitForFunction(() => window.OCS.stage.actors.filter((a) => a.place === 'home' && ['eat', 'sit', 'busy'].includes(a.body)).length >= 3, null, { timeout: 30000 }).catch(() => {});
+await page.waitForFunction(() => window.OCS.stage.actors.filter((a) => a.place === 'home' && ['eat', 'sit', 'busy'].includes(a.body)).length >= 3, null, { timeout: 45000 }).catch(() => {});
 const bodies = await G(() => window.OCS.stage.actors.map((a) => `${a.place}:${a.body}`));
 check('indoor actions at the furniture', bodies.filter((b) => b.startsWith('home:') && !b.endsWith('walk') && !b.endsWith('idle')).length >= 3, bodies.join(','));
 await G(() => window.OCS.setCamMode('overview'));
