@@ -166,7 +166,8 @@ check('a reply is sent once and the writer is glad', (await page.locator('.ml-re
 await page.click('.ml-back');
 check('back to the box', (await page.locator('.ml-list').count()) === 1);
 await G(() => window.dispatchEvent(new Event('ocs:back', { cancelable: true })));
-await page.waitForTimeout(300);
+// a closing sheet stays in the DOM for its close animation, which runs long on a busy machine
+await page.waitForSelector('.ml-list', { state: 'detached', timeout: 3000 }).catch(() => {});
 check('the back button closes the mailbox', (await page.locator('.ml-list').count()) === 0);
 
 // ---- everything survives a reload
