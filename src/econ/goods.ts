@@ -67,6 +67,19 @@ export const GOODS: GoodDef[] = [
   G('pressed_card', '押花書籤', '🔖', 'craft', 0, '把四葉草和羽毛壓在紙裡。', { tags: ['books', 'nature', 'dream'] }),
   G('windchime', '海玻璃風鈴', '🎐', 'craft', 0, '風一吹，就有海的聲音。', { tags: ['music', 'sea', 'calm'] }),
   G('berry_tart_box', '莓果禮盒', '🎁', 'craft', 0, '把莓果醬裝進漂亮的盒子裡。', { tags: ['sweet', 'eat'] }),
+  // V3: crafts from the new finds and crops
+  G('lavender_sachet', '薰衣草香包', '💜', 'craft', 0, '縫成小布包，放在枕頭邊整晚都是花香。', { tags: ['calm', 'rest', 'flowers'] }),
+  G('pinecone_wreath', '松果花圈', '🎄', 'craft', 0, '四顆松果和一條紅緞帶，掛在門上就是冬天。', { tags: ['cozy', 'nature', 'home'] }),
+  G('driftwood_frame', '漂流木相框', '🖼️', 'craft', 0, '框角嵌了一塊海玻璃，裡面要放最喜歡的照片。', { tags: ['sea', 'art', 'home'] }),
+  G('feather_quill', '羽毛筆', '🪶', 'craft', 0, '削尖了筆尖，寫起字來沙沙響。', { tags: ['books', 'art', 'dream'] }),
+  G('pearl_ring', '珍珠戒指', '💍', 'craft', 0, '用貝殼磨成戒台，托著一顆小小的珍珠。', { tags: ['style', 'sea', 'dream'] }),
+  G('maple_card', '楓葉卡片', '🍁', 'craft', 0, '把兩片楓葉壓在卡片上，寫幾句秋天的話。', { tags: ['nature', 'books', 'calm'] }),
+  G('petal_soap', '櫻花皂', '🧼', 'craft', 0, '粉紅色的手工皂，裡面封著真的花瓣。', { tags: ['flowers', 'style', 'calm'] }),
+  G('beeswax_candle', '蜂蠟蠟燭', '🕯️', 'craft', 0, '點起來有淡淡的蜜香，火光特別暖。', { tags: ['cozy', 'night', 'calm'] }),
+  G('crystal_jar', '雪晶瓶', '🫙', 'craft', 0, '把雪的結晶封進小瓶子裡，搖一搖會閃。', { tags: ['dream', 'stars', 'showoff'] }),
+  G('sunflower_wreath', '向日葵花環', '🌻', 'craft', 0, '戴在頭上，整個人都像夏天。', { tags: ['flowers', 'style', 'play'] }),
+  G('herb_pillow', '草本小枕', '🌿', 'craft', 0, '塞滿曬乾的香草和薰衣草，一躺就想睡。', { tags: ['rest', 'cozy', 'calm'] }),
+  G('star_pendant', '流星墜子', '🌠', 'craft', 0, '一小塊隕石，用細繩綁成項鍊。從天上掉下來的禮物。', { tags: ['stars', 'dream', 'style'] }),
 ];
 export const GOOD = new Map(GOODS.map((g) => [g.id, g]));
 
@@ -78,4 +91,16 @@ export const CRAFTS: CraftDef[] = [
   { id: 'pressed_card', needs: { feather: 1, clover4: 1 } },
   { id: 'acorn_doll', needs: { acorn: 3 } },
   { id: 'berry_tart_box', needs: { berry_jam: 1 } },
+  { id: 'lavender_sachet', needs: { lavender: 2 } },
+  { id: 'pinecone_wreath', needs: { pinecone: 4 } },
+  { id: 'driftwood_frame', needs: { driftwood: 1, sea_glass: 1 } },
+  { id: 'feather_quill', needs: { feather: 2 } },
+  { id: 'pearl_ring', needs: { pearl: 1, scallop: 1 } },
+  { id: 'maple_card', needs: { maple_leaf: 2 } },
+  { id: 'petal_soap', needs: { cherry_petal: 3 } },
+  { id: 'beeswax_candle', needs: { honeycomb: 1 } },
+  { id: 'crystal_jar', needs: { snow_crystal: 1, sea_glass: 1 } },
+  { id: 'sunflower_wreath', needs: { sunflower: 3 } },
+  { id: 'herb_pillow', needs: { wild_herb: 3, lavender: 1 } },
+  { id: 'star_pendant', needs: { meteorite: 1 } },
 ];

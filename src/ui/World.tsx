@@ -104,10 +104,10 @@ function Dex() {
         <div class="dex-card" role="status">
           <b>{it.icon} {it.name}</b> <small class="rare">{STARS[it.rare]}</small>
           <p>{it.desc}</p>
-          <small>{day(s.dex[it.id].t)} 由{name(s.dex[it.id].by)}第一次發現・累計 {s.dex[it.id].n} 個・家裡有 {s.bag[it.id] ?? 0} 個</small>
+          <small>{day(s.dex[it.id].t)} 由{name(s.dex[it.id].by)}第一次{it.kind === 'bug' ? '看到' : '發現'}・{it.kind === 'bug' ? `累計看到 ${s.dex[it.id].n} 次（看完就放走了）` : `累計 ${s.dex[it.id].n} 個・家裡有 ${s.bag[it.id] ?? 0} 個`}</small>
         </div>
       )}
-      <p class="hint">釣魚在海灘棧橋、貝殼在貝殼灘和潮池、莓果和蘑菇在森林、扭蛋在商店街。稀有的東西和天氣、季節、時段有關。</p>
+      <p class="hint">釣魚在海灘棧橋、貝殼在貝殼灘和潮池、莓果和蘑菇在森林、扭蛋在商店街；蟲蟲在小島的花圃和森林的大樹，看完就放走，只記進圖鑑。稀有的東西和天氣、季節、時段有關，菜園照顧得好偶爾會長出特別的。</p>
     </div>
   );
 }
@@ -141,13 +141,13 @@ function Kitchen() {
         })}
       </div>
       <button class="btn primary wide" onClick={() => ask('garden')}>請{game.actor(who ?? '')?.rec.name ?? '夥伴'}去照顧菜園</button>
-      <h4>廚房 <small>會做家裡材料夠的最好那道</small></h4>
+      <h4>廚房 <small>材料夠的菜裡挑一道：好菜比較常做，最近做過的會換換口味</small></h4>
       <ul class="recipes">
-        {RECIPES.map((r) => {
+        {[...RECIPES].sort((a, b) => +canMake(doc, b) - +canMake(doc, a)).map((r) => {
           const it = ITEM.get(r.id)!, ok = canMake(doc, r);
           return (
             <li key={r.id} class={ok ? 'ok' : ''}>
-              <span class="ic">{it.icon}</span><b>{it.name}</b>
+              <span class="ic">{it.icon}</span><b>{it.name}{s.cooked?.includes(r.id) && <i class="recent">最近做過</i>}</b>
               <small>{Object.entries(r.needs).map(([id, n]) => `${ITEM.get(id)!.name}×${n}（有${s.bag[id] ?? 0}）`).join('、') || '不需要材料'}</small>
             </li>
           );
@@ -156,7 +156,7 @@ function Kitchen() {
       <button class="btn primary wide" onClick={() => ask('cook')}>請{game.actor(who ?? '')?.rec.name ?? '夥伴'}去做飯</button>
       <h4>手作 <small>材料夠的時候，夥伴會自己在桌上做</small></h4>
       <ul class="recipes">
-        {CRAFTS.map((c) => {
+        {[...CRAFTS].sort((a, b) => +canMake(doc, b) - +canMake(doc, a)).map((c) => {
           const g = GOOD.get(c.id)!, ok = canMake(doc, c);
           return (
             <li key={c.id} class={ok ? 'ok' : ''}>

@@ -27,7 +27,7 @@ import { EventBook } from '../content/index';
 import type { EventDef } from '../content/schema';
 import { tryEvent, type EventCtx } from './events';
 import { age, defOf, furn, isDirty, keyOfSpot, tidyUp, wear } from '../world/furniture';
-import { canMake, cook, CROP, eatDish, gain, has, ITEM, rainOn, roll, stuff, take, tend } from './items';
+import { canMake, cook, CROP, eatDish, gain, has, ITEM, rainOn, roll, sight, stuff, take, tend } from './items';
 import { CRAFTS, GOOD } from '../econ/goods';
 import { pickWish, WISH_DAYS } from '../econ/gifts';
 import { festivalOn, gathering } from '../econ/festivals';
@@ -1012,12 +1012,17 @@ export class Sim {
       const r = tend(this.doc, id, now, w, rand, lv(c, 'garden') * 0.05);
       const crop = r.crop ? ITEM.get(r.crop)! : undefined;
       if (r.kind === 'harvest') track(this.doc, day, 'harvest', r.n! + (r.golden ? 1 : 0));
-      if (r.kind === 'harvest') return { text: `${name}在菜園收成了${r.n}個${crop!.name}${r.golden ? '，裡面竟然有一顆金番茄！' : '。'}`, icon: crop!.icon, star: r.golden };
+      if (r.kind === 'harvest') {
+        const rare = r.rare ? ITEM.get(r.rare) : undefined;
+        return { text: `${name}在菜園收成了${r.n}個${crop!.name}${rare ? `，裡面竟然有一顆${rare.name}${rare.icon}！` : '。'}`, icon: rare?.icon ?? crop!.icon, star: !!rare };
+      }
       if (r.kind === 'plant') return rand() < 0.5 ? { text: `${name}在菜園種下了${CROP.get(r.crop!)!.seed}，蓋上土拍了拍。`, icon: '🌱' } : null;
       return null;
     }
     if (def.id === 'cook') {
-      const r = cook(this.doc, id, now);
+      // the cook's choice runs on its own stream so story seeds stay put
+      let ck = 0;
+      const r = cook(this.doc, id, now, () => hash01(hashStr(`${id}|cook|${now}|${ck++}`)));
       const it = ITEM.get(r.id)!;
       track(this.doc, day, 'cook');
       track(this.doc, day, 'dish:' + r.id);
@@ -1049,14 +1054,15 @@ export class Sim {
     const got = roll(def.id, w, rand, bias, def.tags.includes('explore') ? 1 + lv(c, 'know') * 0.05 : 1);
     if (!got) return null;
     const it = ITEM.get(got)!;
-    const first = gain(this.doc, got, id, now);
+    const first = it.kind === 'bug' ? sight(this.doc, got, id, now) : gain(this.doc, got, id, now);
     track(this.doc, day, 'find');
     track(this.doc, day, 'find:' + it.kind);
     c.counters.finds = (c.counters.finds ?? 0) + 1;
-    const verb = it.kind === 'fish' || got === 'old_boot' ? '釣到了' : it.kind === 'toy' ? '轉到了' : it.kind === 'find' ? '發現了' : '撿到了';
+    const verb = it.kind === 'fish' || got === 'old_boot' ? '釣到了' : it.kind === 'toy' ? '轉到了' : it.kind === 'find' ? '發現了' : it.kind === 'bug' ? '看到了' : '撿到了';
     if (it.rare >= 3) remember(c, { t: now, kind: 'find', text: `${verb}${it.name}`, with: [], emo: 'excited', importance: 0.25 + it.rare * 0.08 });
     if (!first && it.rare < 3 && rand() < 0.6) return null;
-    return { text: `${name}${verb}${it.name}${it.icon}${first ? '（第一次！記進圖鑑了）' : '。'}`, icon: it.icon, star: it.rare >= 3 || (first && it.rare >= 2) };
+    const tail = first ? '（第一次！記進圖鑑了）' : it.kind === 'bug' ? '，看夠了就放牠走。' : '。';
+    return { text: `${name}${verb}${it.name}${it.icon}${tail}`, icon: it.icon, star: it.rare >= 3 || (first && it.rare >= 2) };
   }
 
   journal(e: JournalEntry) {

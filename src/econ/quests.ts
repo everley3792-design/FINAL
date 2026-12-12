@@ -15,6 +15,7 @@ import { stateOf } from '../sim/social';
 import { LOC_IDS } from '../world/locations';
 import { life, seeded, transact, type TxResult } from './econ';
 import { CRAFTS, GOODS } from './goods';
+import { homeScore } from '../world/decor';
 import { festivalOn, festYear, FESTS } from './festivals';
 import { bestSkill } from './skills';
 import { seenCount, tally, track, weekOf } from './tally';
@@ -94,6 +95,12 @@ export const ACHIEVEMENTS: QuestDef[] = [
   A('unicorn', '🦄', '隱藏版', '轉到扭蛋隱藏版獨角獸', '$has:toy_unicorn', 1, 300),
   A('pearl', '🫧', '海的禮物', '找到珍珠', '$has:pearl', 1, 300),
   A('golden', '🏅', '金番茄', '菜園長出金番茄', '$has:golden_tomato', 1, 300),
+  A('giant', '🎃', '巨無霸', '菜園長出抱不動的巨大南瓜', '$has:giant_pumpkin', 1, 300),
+  A('starmelon', '🍉', '西瓜裡的星星', '菜園長出星星西瓜', '$has:star_melon', 1, 300),
+  A('bugs', '🐞', '昆蟲觀察家', '圖鑑記下全部的蟲蟲', '$bugs', ITEMS.filter((i) => i.kind === 'bug').length, 400),
+  A('luna', '🦋', '月下的訪客', '看見月光天蠶蛾', '$has:luna_moth', 1, 300),
+  A('meteor', '☄️', '天外來客', '撿到一塊隕石', '$has:meteorite', 1, 400),
+  A('home6', '🏡', '夢想小屋', '小屋的舒適＋美觀合計 6 顆星', '$home', 6, 400),
   A('cook20', '👩‍🍳', '家常菜', '總共做 20 道料理', 'cook', 20, 200),
   A('dishes', '📒', '食譜全開', '每一種料理都做過', '$dishes', RECIPES.length, 500),
   A('harvest50', '🌾', '老農夫', '總共收成 50 個作物', 'harvest', 50, 250),
@@ -180,6 +187,8 @@ export function measure(save: SaveDoc, def: QuestDef, day: number): number {
     if (m === '$dex') return Object.keys(st.dex).filter((k) => ITEM.has(k)).length;
     if (m.startsWith('$has:')) return st.dex[m.slice(5)] ? 1 : 0;
     if (m === '$dishes') return RECIPES.filter((r) => st.dex[r.id]).length;
+    if (m === '$bugs') return ITEMS.filter((i) => i.kind === 'bug' && st.dex[i.id]).length;
+    if (m === '$home') { const h = homeScore(l); return h.comfortLv + h.beautyLv; }
     if (m === '$places') return LOC_IDS.filter((p) => tally(l).seen['place:' + p]).length;
     if (m === '$friends') return Object.values(l.rels).filter((r) => ['friend', 'close', 'crush', 'dating', 'engaged', 'married'].includes(stateOf(r))).length;
     if (m.startsWith('$seen:')) return tally(l).seen[m.slice(6)] ? 1 : 0;

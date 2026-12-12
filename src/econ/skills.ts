@@ -40,6 +40,7 @@ const BY_ACT: Record<string, [SkillId, number][]> = {
   deco_piano: [['music', 3]], deco_record: [['music', 1]], deco_radio: [['music', 1]], deco_paint: [['craft', 2]], deco_sew: [['craft', 3]],
   deco_write: [['know', 2]], deco_globe: [['know', 2]], deco_chess: [['know', 2]], deco_scope: [['know', 1]],
   read: [['know', 2]], lb_read: [['know', 2]], lb_study: [['know', 3]], lb_browse: [['know', 1]], lb_globe: [['know', 1]], explore: [['know', 1]],
+  bugs: [['know', 1]], fr_bugs: [['know', 1]],
 };
 export function xpOf(actionId: string, tags: string[], social: boolean): [SkillId, number][] {
   const out = [...(BY_ACT[actionId] ?? [])];

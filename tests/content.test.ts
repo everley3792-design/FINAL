@@ -15,6 +15,30 @@ import { eligible, evState, fire, tryEvent, type EventCtx } from '../src/sim/eve
 import { derivePersonality } from '../src/sim/personality';
 import { emotion, newCharLife, newLifeDoc, NEEDS, relKey, type JournalEntry, type LifeDoc } from '../src/sim/life';
 import type { Place } from '../src/world/locations';
+import { MOMENTS } from '../src/content/moments';
+import { DECO, DECO_BY, decoOf, homeScore, slotsOf, type SlotId } from '../src/world/decor';
+import { ITEMS, stuff } from '../src/sim/items';
+import { GOAL, mindOf } from '../src/sim/mind';
+import { GOOD } from '../src/econ/goods';
+import { xpFor } from '../src/econ/skills';
+
+/** Furnish the house the way a V3 event asks: its piece first, then a room in its style (or a full cosy one). */
+function furnish(doc: LifeDoc, w: NonNullable<EventDef['when']>) {
+  const d = decoOf(doc);
+  d.set = {};
+  const put = (id: string) => {
+    const def = DECO_BY.get(id)!;
+    const slot = slotsOf(def.kind).find((s) => !d.set[s]);
+    if (!slot) return;
+    if (!d.own.includes(id)) d.own.push(id);
+    d.set[slot as SlotId] = id;
+  };
+  if (w.deco) put(w.deco[0]);
+  if (w.style || w.homeStars !== undefined) {
+    const style = w.style?.[0] ?? 'cozy';
+    for (const def of [...DECO].filter((x) => x.style === style).sort((a, b) => b.comfort + b.beauty - (a.comfort + a.beauty))) put(def.id);
+  }
+}
 
 const HOUR = 3_600_000;
 const NOW = 400 * HOUR;
@@ -37,6 +61,15 @@ function stageFor(ev: EventDef) {
   }
   if (w.counters) for (const [k, v] of Object.entries(w.counters)) a.counters[k] = v;
   if (w.prereq) for (const p of w.prereq) evState(doc).last[`a|${p}`] = 0;
+  // V3: the house, the mind, the bag and the collection
+  if (w.deco || w.style || w.homeStars !== undefined) furnish(doc, w);
+  if (w.goal) mindOf(a).goal = { id: w.goal[0], day: 0, base: 0, target: 5, moved: 0, lastV: 0 };
+  if (w.goalDone) mindOf(a).done = [{ id: w.goalDone[0], day: 0 }];
+  if (w.wish) mindOf(a).want = { id: 'piano', day: 0 };
+  if (w.has) stuff(doc).bag[w.has[0]] = 1;
+  if (w.dex) stuff(doc).dex[w.dex[0]] = { t: 0, by: 'a', n: 1 };
+  if (w.dexN) for (const it of ITEMS.slice(0, w.dexN)) stuff(doc).dex[it.id] = { t: 0, by: 'a', n: 1 };
+  if (w.skill) a.skills = Object.fromEntries(Object.entries(w.skill).map(([k, v]) => [k, xpFor(v)]));
   if (ev.cast === 2) doc.rels[relKey('a', 'b')] = {
     fam: Math.max(0.5, (w.fam ?? 0) + 0.05), aff: Math.max(0.5, (w.aff ?? 0) + 0.05), last: 0, chats: 5, state: w.rel?.[0] ?? 'friend',
   };
@@ -50,6 +83,23 @@ function stageFor(ev: EventDef) {
 }
 
 describe('content packs', () => {
+  it('V3: 150+ life moments, spread over the house, goals, the garden, nature and the collection', () => {
+    expect(MOMENTS.length).toBeGreaterThanOrEqual(150);
+    const fam = (p: string) => MOMENTS.filter((e) => e.id.startsWith(p)).length;
+    expect(fam('h:') + fam('hh:')).toBeGreaterThanOrEqual(60);
+    expect(fam('g:')).toBeGreaterThanOrEqual(24);
+    expect(fam('f:')).toBeGreaterThanOrEqual(16);
+    expect(fam('b:') + fam('n:')).toBeGreaterThanOrEqual(28);
+    expect(fam('c:')).toBeGreaterThanOrEqual(12);
+    // every furniture moment names a piece that exists, every goal one a goal that exists
+    for (const e of MOMENTS) for (const d of e.when?.deco ?? []) expect(DECO_BY.has(d), `${e.id}: ${d}`).toBe(true);
+    for (const e of MOMENTS) {
+      for (const id of e.when?.has ?? []) expect(ITEMS.some((i) => i.id === id) || GOOD.has(id), `${e.id}: ${id}`).toBe(true);
+      for (const id of e.when?.dex ?? []) expect(ITEMS.some((i) => i.id === id), `${e.id}: ${id}`).toBe(true);
+      for (const id of [...(e.when?.goal ?? []), ...(e.when?.goalDone ?? [])]) expect(GOAL.has(id), `${e.id}: ${id}`).toBe(true);
+    }
+  });
+
   it('reach the content targets (互動 200／日常 100／特殊 100／心情 100)', () => {
     expect(DAILY.length).toBe(100);
     expect(INTERACTIONS.length).toBeGreaterThanOrEqual(200);
@@ -122,8 +172,36 @@ describe('conditions really gate', () => {
       if (w.fest) { probe((c) => (c.fest = null)); probe((c) => (c.fest = w.fest![0] === 'summer' ? 'winter' : 'summer')); }
       if (w.rel && !w.rel.includes('cut')) probe((_c, d) => (d.rels[relKey('a', 'b')].state = 'cut'));
       if (w.prereq) probe((_c, d) => (evState(d).last = {}));
+      if (w.deco || w.style || w.homeStars) probe((_c, d) => (decoOf(d).set = {}));
+      if (w.goal) probe((_c, d) => (mindOf(d.chars.a).goal = undefined));
+      if (w.goalDone) probe((_c, d) => (mindOf(d.chars.a).done = []));
+      if (w.wish) probe((_c, d) => (mindOf(d.chars.a).want = undefined));
+      if (w.has) probe((_c, d) => (stuff(d).bag = {}));
+      if (w.dex || w.dexN) probe((_c, d) => (stuff(d).dex = {}));
+      if (w.skill) probe((_c, d) => (d.chars.a.skills = {}));
     }
     expect(n).toBeGreaterThan(200);
+  });
+
+  it('V3 conditions: the house, goals, wishes, the bag, the log and skills each exclude', () => {
+    const uses = (k: keyof NonNullable<EventDef['when']>) => MOMENTS.filter((e) => e.when?.[k] !== undefined).length;
+    for (const k of ['deco', 'style', 'homeStars', 'goal', 'goalDone', 'wish', 'has', 'dex', 'dexN', 'skill'] as const) expect(uses(k), k).toBeGreaterThan(0);
+    // the wrong style does not count, and a half-done room is not five stars
+    const cozy = MOMENTS.find((e) => e.id === 'h:style_cozy')!;
+    const { ctx, doc } = stageFor(cozy);
+    expect(homeScore(doc).main).toBe('cozy');
+    furnish(doc, { style: ['retro'] });
+    expect(eligible(cozy, ctx, 'a')).toBe(false);
+    const proud = MOMENTS.find((e) => e.id === 'h:proud')!;
+    const p = stageFor(proud);
+    expect(eligible(proud, p.ctx, 'a')).toBe(true);
+    decoOf(p.doc).set = { w0: 'pic_landscape', t0: 'vase_daisy' };
+    expect(eligible(proud, p.ctx, 'a')).toBe(false);
+    // a skill one level short is not enough
+    const sc = MOMENTS.find((e) => e.id === 'f:scarecrow')!;
+    const q = stageFor(sc);
+    q.doc.chars.a.skills = { garden: xpFor(3) };
+    expect(eligible(sc, q.ctx, 'a')).toBe(false);
   });
 
   it('nobody gets an event while not free', () => {

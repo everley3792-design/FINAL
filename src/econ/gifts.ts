@@ -17,7 +17,7 @@ export const TASTE_ICON: Record<Taste, string> = { [-2]: '😖', [-1]: '😕', 0
 
 const KIND_TAGS: Record<ItemKind, string[]> = {
   fish: ['fish', 'eat', 'sea'], sea: ['sea', 'collect', 'calm'], forage: ['nature', 'eat'], crop: ['garden', 'eat', 'nature'],
-  dish: ['eat', 'cozy'], toy: ['play', 'collect'], find: ['collect', 'dream'],
+  dish: ['eat', 'cozy'], toy: ['play', 'collect'], find: ['collect', 'dream'], bug: ['nature', 'collect', 'play'],
 };
 export const tagsOf = (id: string): string[] => GOOD.get(id)?.tags ?? (ITEM.get(id) ? KIND_TAGS[ITEM.get(id)!.kind] : []);
 

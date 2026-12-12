@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { newDoc, migrate, type SaveDoc } from '../src/core/save';
 import { dayOf } from '../src/core/clock';
 import { newLifeDoc, type CharLife } from '../src/sim/life';
-import { gain, ITEMS, RECIPES, stuff } from '../src/sim/items';
+import { gain, ITEMS, RECIPES, sight, stuff } from '../src/sim/items';
+import { DECO, decoOf, slotsOf } from '../src/world/decor';
 import { LOC_IDS } from '../src/world/locations';
 import { buy, count, life, sell, shopToday, transact, value } from '../src/econ/econ';
 import { CRAFTS, GOOD, GOODS } from '../src/econ/goods';
@@ -127,6 +128,14 @@ function satisfy(s: SaveDoc, q: QuestDef, day: number) {
   if (m === '$crafts') return CRAFTS.forEach((c) => see(l, 'craft:' + c.id, T0));
   if (m === '$skill') { l.chars.x = { skills: { cook: xpFor(q.n) } } as unknown as CharLife; return; }
   if (m === '$fests') return FESTS.slice(0, q.n).forEach((f) => see(l, 'fest:' + f.id, T0));
+  if (m === '$bugs') return ITEMS.filter((i) => i.kind === 'bug').forEach((i) => sight(l, i.id, 'x', T0));
+  if (m === '$home') {
+    // a full room in one style
+    const d = decoOf(l);
+    const rank = (x: (typeof DECO)[number]) => (x.style === 'cozy' ? 10 : 0) + x.comfort + x.beauty;
+    for (const def of [...DECO].sort((a, b) => rank(b) - rank(a))) { const slot = slotsOf(def.kind).find((k) => !d.set[k]); if (slot) { d.own.push(def.id); d.set[slot] = def.id; } }
+    return;
+  }
   throw new Error('unknown metric ' + m);
 }
 

@@ -92,6 +92,9 @@ const forest: ActionDef[] = [
     narr: ['{a}在林間空地躺成大字形，陽光從樹葉縫裡灑下來。', '{a}在空地上睡著了，一隻蝴蝶停在頭上。'], sfx: ['zzZ', '啾啾'] },
   { id: 'fr_acorns', label: '撿橡實', at: 'forest.acorns', body: 'busy', secs: [8, 13], gain: { curiosity: 0.25, fun: 0.15 }, tags: ['collect', 'nature'], when: (w) => w.season === 'autumn' || w.season === 'winter',
     emotes: ['🌰', '🐿️'], narr: ['{a}撿了一口袋橡實，分了一半給松鼠。', '{a}找到一顆戴著帽子的橡實，捨不得放下。'], sfx: ['喀', '窸窣'] },
+  { id: 'fr_bugs', label: '找昆蟲', at: 'forest.tree', body: 'busy', secs: [12, 20], gain: { curiosity: 0.32, fun: 0.1, solitude: 0.1 }, tags: ['nature', 'animals', 'collect'],
+    when: (w) => w.season !== 'winter' && w.weather !== 'storm',
+    emotes: ['🪲', '✨', '🔍'], narr: ['{a}繞著大樹找了一圈，在樹皮裂縫裡看見一對發亮的大角。', '{a}蹲在樹根旁不出聲，等草叢裡的聲音自己靠過來。', '{a}拿手電筒照樹幹，照到的東西比想像中多。'], sfx: ['唧唧', '窸窣'] },
   { id: 'fr_hike', label: '森林散步', at: 'forest.path', body: 'gaze', secs: [10, 16], gain: { curiosity: 0.2, comfort: 0.2, energy: -0.05 }, tags: ['explore', 'nature', 'exercise'], when: (w) => w.weather !== 'storm',
     emotes: ['🌲', '🍃', '🐦'], narr: ['{a}沿著小徑走，踩到落葉沙沙作響。', '{a}在森林裡聽到啄木鳥的聲音，循著聲音找了半天。'], sfx: ['沙沙', '叩叩叩'] },
 ];

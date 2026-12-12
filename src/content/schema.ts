@@ -40,6 +40,27 @@ export interface EventWhen {
   fest?: string[];
   /** only for this character id (player-made habits) */
   who?: string;
+  // ---- V3: the home, the mind, the bag and the collection
+  /** any of these decoration pieces stands in the house */
+  deco?: string[];
+  /** the house's main style is one of these (cozy, natural, retro, cute, elegant) */
+  style?: string[];
+  /** the house is at least this comfortable + pretty (comfort★ + beauty★, 0–10) */
+  homeStars?: number;
+  /** the main character is working on one of these life goals */
+  goal?: string[];
+  /** …or has already reached one of these */
+  goalDone?: string[];
+  /** the household bag holds any of these items or goods */
+  has?: string[];
+  /** the collection log already has any of these */
+  dex?: string[];
+  /** the collection log has at least this many entries */
+  dexN?: number;
+  /** skill levels at least this, e.g. { cook: 3 } */
+  skill?: Record<string, number>;
+  /** the main character is wishing for a piece of furniture */
+  wish?: boolean;
 }
 
 export interface EventEffect {
@@ -95,6 +116,7 @@ const NEED_SET = new Set(['hunger', 'energy', 'fun', 'social', 'solitude', 'comf
 const EMO_SET = new Set(['happy', 'content', 'excited', 'inspired', 'bored', 'lonely', 'tired', 'hungry', 'sad', 'grumpy', 'embarrassed', 'sick', 'scared']);
 const REL_SET = new Set(['stranger', 'acquaint', 'friend', 'close', 'crush', 'dating', 'engaged', 'married', 'ex', 'divorced', 'tense', 'rival', 'cut']);
 const CAT_SET = new Set(['daily', 'special', 'interaction', 'mood']);
+const SKILL_SET = new Set(['cook', 'garden', 'fish', 'craft', 'music', 'know', 'social']);
 const ID_RE = /^[a-z0-9_:-]{2,48}$/;
 const PH_RE = /\{([a-z]+)\}/g;
 
@@ -129,13 +151,17 @@ export function check(e: any, known?: Set<string>): string[] {
     if (typeof w !== 'object' || !w) out.push('when 必須是物件');
     else {
       if (w.hours !== undefined && !(Array.isArray(w.hours) && w.hours.length === 2 && w.hours.every((h: unknown) => isNum(h, 0, 24)))) out.push('when.hours 必須是 [0–24, 0–24]');
-      for (const k of ['weather', 'season', 'place', 'traits', 'notTraits', 'prereq', 'fest'] as const) if (w[k] !== undefined && !(Array.isArray(w[k]) && w[k].every((x: unknown) => isStr(x, 48)))) out.push(`when.${k} 必須是字串陣列`);
+      for (const k of ['weather', 'season', 'place', 'traits', 'notTraits', 'prereq', 'fest', 'deco', 'style', 'goal', 'goalDone', 'has', 'dex'] as const) if (w[k] !== undefined && !(Array.isArray(w[k]) && w[k].every((x: unknown) => isStr(x, 48)))) out.push(`when.${k} 必須是字串陣列`);
       if (w.emo !== undefined && !(Array.isArray(w.emo) && w.emo.every((x: string) => EMO_SET.has(x)))) out.push('when.emo 有不認得的情緒');
       if (w.rel !== undefined && !(Array.isArray(w.rel) && w.rel.every((x: string) => REL_SET.has(x)))) out.push('when.rel 有不認得的關係');
       if (w.rel !== undefined && e.cast !== 2) out.push('when.rel 只用於 cast 2');
       if (w.needs !== undefined) for (const [k, v] of Object.entries(w.needs ?? {})) if (!NEED_SET.has(k) || !(Array.isArray(v) && v.length === 2 && v.every((x) => isNum(x, 0, 1)))) out.push(`when.needs.${k} 不正確`);
       if (w.counters !== undefined) for (const [k, v] of Object.entries(w.counters ?? {})) if (!isStr(k, 32) || !isNum(v, 0, 1e6)) out.push(`when.counters.${k} 不正確`);
       for (const k of ['aff', 'fam'] as const) if (w[k] !== undefined && !isNum(w[k], -1, 1)) out.push(`when.${k} 必須在 -1–1`);
+      if (w.homeStars !== undefined && !isNum(w.homeStars, 0, 10)) out.push('when.homeStars 必須在 0–10');
+      if (w.dexN !== undefined && !isNum(w.dexN, 0, 1000)) out.push('when.dexN 必須在 0–1000');
+      if (w.skill !== undefined) for (const [k, v] of Object.entries(w.skill ?? {})) if (!SKILL_SET.has(k) || !isNum(v, 0, 10)) out.push(`when.skill.${k} 不正確`);
+      if (w.wish !== undefined && typeof w.wish !== 'boolean') out.push('when.wish 必須是 true / false');
       if (known && w.prereq) for (const p of w.prereq) if (!known.has(p)) out.push(`when.prereq 指向不存在的事件 ${p}`);
     }
   }

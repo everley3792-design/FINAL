@@ -8,6 +8,10 @@ import type { EventDef, EventStep } from '../content/schema';
 import { addMoodlet, clamp, emotion, NEEDS, relKey, remember, type CharLife, type JournalEntry, type LifeDoc } from './life';
 import { relOf, stateOf } from './social';
 import { isOutdoor, type Place } from '../world/locations';
+import { decoOf, homeScore } from '../world/decor';
+import { stuff } from './items';
+import { mindOf } from './mind';
+import { lv, type SkillId } from '../econ/skills';
 
 /** `when.place`: a place id ('out' = the island, 'home' = the house, 'plaza'…), or 'outdoors' = anywhere outside. */
 export const placeMatches = (want: string[], p: Place) => want.includes(p) || (want.includes('outdoors') && isOutdoor(p));
@@ -67,6 +71,8 @@ export function eligible(ev: EventDef, ctx: EventCtx, a: string, b?: string): bo
   if (w.needs) for (const [n, [lo, hi]] of Object.entries(w.needs) as [keyof CharLife['needs'], [number, number]][]) if (c.needs[n] < lo || c.needs[n] > hi) return false;
   if (w.counters) for (const [k, v] of Object.entries(w.counters)) if ((c.counters[k] ?? 0) < v) return false;
   if (w.prereq && !w.prereq.every((p) => st.last[`${a}|${p}`] !== undefined)) return false;
+  if (!homeOk(w, ctx.doc) || !mindOk(w, c) || !bagOk(w, ctx.doc)) return false;
+  if (w.skill) for (const [k, v] of Object.entries(w.skill)) if (lv(c, k as SkillId) < v) return false;
   if (b) {
     const cb = ctx.doc.chars[b];
     if (!cb) return false;
@@ -77,6 +83,31 @@ export function eligible(ev: EventDef, ctx: EventCtx, a: string, b?: string): bo
     if (r && (stateOf(r) === 'cut' || r.fight?.cold) && !w.rel?.includes(stateOf(r))) return false;
   }
   return true;
+}
+
+// V3 conditions: the house, the character's goals and wishes, the bag and the collection log
+function homeOk(w: NonNullable<EventDef['when']>, doc: LifeDoc) {
+  if (!w.deco && !w.style && w.homeStars === undefined) return true;
+  const set = Object.values(decoOf(doc).set);
+  if (w.deco && !w.deco.some((d) => set.includes(d))) return false;
+  if (!w.style && w.homeStars === undefined) return true;
+  const h = homeScore(doc);
+  if (w.style && !(h.main && w.style.includes(h.main))) return false;
+  return w.homeStars === undefined || h.comfortLv + h.beautyLv >= w.homeStars;
+}
+function mindOk(w: NonNullable<EventDef['when']>, c: CharLife) {
+  if (!w.goal && !w.goalDone && w.wish === undefined) return true;
+  const m = mindOf(c);
+  if (w.goal && !(m.goal && w.goal.includes(m.goal.id))) return false;
+  if (w.goalDone && !(m.done ?? []).some((d) => w.goalDone!.includes(d.id))) return false;
+  return w.wish === undefined || w.wish === !!m.want;
+}
+function bagOk(w: NonNullable<EventDef['when']>, doc: LifeDoc) {
+  if (!w.has && !w.dex && w.dexN === undefined) return true;
+  const s = stuff(doc);
+  if (w.has && !w.has.some((id) => (s.bag[id] ?? 0) > 0)) return false;
+  if (w.dex && !w.dex.some((id) => s.dex[id])) return false;
+  return w.dexN === undefined || Object.keys(s.dex).length >= w.dexN;
 }
 
 const fill = (t: string, A: string, B: string) => t.replace(/\{a\}/g, A).replace(/\{b\}/g, B);
