@@ -702,3 +702,37 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .ml-choices { display: flex; flex-direction: column; gap: 6px; }
 .ml-choices .btn.mini.ghost { justify-content: flex-start; text-align: left; min-height: 42px; padding: 0 14px; background: var(--surface-2); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-2) 18%, transparent); font-weight: 700; }
 .ml-choices .btn.mini.ghost:active { background: var(--accent-soft); color: var(--accent-text); }:root[data-theme="dark"] .ml-paper { filter: brightness(0.92); }
+
+/* ---- V5: status sheet — a card for who they are, then tabs */
+.st-hero { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 18px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pal, var(--accent)) 24%, var(--surface-solid)), color-mix(in srgb, var(--pal2, var(--accent)) 16%, var(--surface-solid)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pal, var(--accent)) 30%, transparent); }
+.st-hero .st-head em { font-style: normal; font-size: 13px; color: var(--ink-2); }
+.st-hero .st-emo { width: 54px; height: 54px; justify-content: center; border-radius: 50%; background: color-mix(in srgb, var(--surface-solid) 75%, transparent); }
+.st-hero .st-now { background: color-mix(in srgb, var(--surface-solid) 70%, transparent); }
+.st-well { display: grid; grid-template-columns: 1fr; gap: 4px; }
+.st-well .bar { background: color-mix(in srgb, var(--surface-solid) 70%, transparent); height: 6px; }
+.st-well small { font-size: 12px; color: var(--ink-2); font-weight: 700; }
+.st-tabs { position: sticky; top: -2px; z-index: 2; box-shadow: 0 6px 10px -8px rgba(0, 0, 0, 0.25); }
+.status h4 small { font-weight: 400; margin-left: 8px; letter-spacing: 0; color: var(--ink-3, var(--ink-2)); opacity: .8; }
+.need span { width: 4.8em; display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.need span i { font-style: normal; font-size: 13px; }
+.need.low span { color: var(--warn); }
+.mems li { display: flex; gap: 8px; align-items: baseline; padding: 8px 10px; border-radius: 12px; background: var(--surface-2); line-height: 1.55; }
+.mems li > span { flex: none; }
+.st-arch { margin: 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.st-arch b { display: block; font-size: 15px; color: var(--ink); margin-bottom: 2px; }
+.bar.two::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: var(--ink-2); opacity: .35; }
+.bar.two > i { inset: 0 auto 0 auto; }
+.status { min-height: min(68vh, 620px); }
+
+/* ---- V5: the journal — parts of the day, who was there, moments that matter stand out */
+.journal li.part { display: block; padding: 16px 2px 6px; border-bottom: none; font-size: 12px; font-weight: 800; letter-spacing: 0.06em; color: var(--accent-text); }
+.journal li.part:first-child { padding-top: 4px; }
+.journal li.part + li { border-top: none; }
+.journal .j-who { display: inline-flex; gap: 0; margin: 0 6px 0 0; vertical-align: -2px; }
+.journal .j-who i + i { margin-left: -5px; }
+.journal .j-who .pal-av.sm { width: 16px; height: 16px; box-shadow: 0 0 0 2px var(--surface-solid); }
+.journal li.star { border-bottom: none; margin: 4px 0; padding: 10px 8px; border-radius: 12px; background: color-mix(in srgb, var(--mid) 11%, transparent); box-shadow: inset 3px 0 0 var(--mid); }
+.journal li.star p::before { content: none; }
+.journal li.star > div > p:first-of-type { font-weight: 600; }

@@ -192,6 +192,13 @@ const census = () => G(() => {
 });
 await G(() => { const g = window.OCS; g.setSpeed(60); g.stage.setCamMode('follow'); });
 const views = ['out', 'home', 'plaza', 'street', 'beach', 'forest', 'cafe', 'library'];
+// the town places are built the first time they are looked at (once, then kept): visit each before the
+// baseline, so what is measured is growth over the soak, not that one-time construction
+for (const v of views) {
+  await G((v) => { const g = window.OCS; g.stage.setCamMode('free'); g.stage.setView(v); }, v);
+  await page.waitForFunction((v) => window.OCS.stage.viewPlace === v, v, { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(400);
+}
 const c0 = await census();
 const t0 = Date.now();
 let i = 0, maxDom = 0;

@@ -1,9 +1,10 @@
 /** 日常: today's little things (journal) + growth proposals the player decides on. */
+import { Fragment } from 'preact';
 import { game } from '../game';
 import { TRAIT } from '../sim/personality';
 import type { RelAct } from '../sim/life';
 import { useState } from 'preact/hooks';
-import { EventEditor, Line, Timeline } from './Memories';
+import { EventEditor, Line, partOfDay, Timeline } from './Memories';
 import { QuestPanel } from './Quests';
 import { AlbumPanel } from './Album';
 import { WorksPanel } from './Works';
@@ -75,7 +76,20 @@ export function DailyPanel({ onSettings }: { onSettings: () => void }) {
         <h4>今天的小事</h4>
         {entries.length === 0 && <p class="hint">島上的大家正在過日子，有趣的事會記在這裡。</p>}
         <ul class="journal">
-          {entries.map((e, i) => <Line key={e.t + ':' + i} e={e} onFav={() => fav(e)} />)}
+          {entries.map((e, i) => {
+            // a divider where the part of the day (or the day) changes: the newest first, read top to bottom
+            const d = new Date(e.t), today = new Date(game.clock.now()).toDateString() === d.toDateString();
+            const part = (today ? '' : `${d.getMonth() + 1}/${d.getDate()}・`) + partOfDay(e.t);
+            const prev = i > 0 ? entries[i - 1] : null;
+            const pd = prev ? new Date(prev.t) : null;
+            const same = prev && pd!.toDateString() === d.toDateString() && partOfDay(prev.t) === partOfDay(e.t);
+            return (
+              <Fragment key={e.t + ':' + i}>
+                {!same && <li class="part">{part}</li>}
+                <Line e={e} onFav={() => fav(e)} />
+              </Fragment>
+            );
+          })}
         </ul>
       </section>
       <button class="btn ghost wide" onClick={onSettings}>設定</button>

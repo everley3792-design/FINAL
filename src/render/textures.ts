@@ -118,3 +118,36 @@ export const birdTex = () =>
     c.strokeStyle = '#fff'; c.lineWidth = 2.2; c.lineCap = 'round'; c.lineJoin = 'round';
     c.beginPath(); c.moveTo(1.5, 2.5); c.quadraticCurveTo(6, 1, 11, 7); c.quadraticCurveTo(16, 1, 20.5, 2.5); c.stroke();
   });
+
+/** V5 weather: a thin flattened ring (a raindrop landing in a puddle, seen in perspective) */
+export const ringTex = () =>
+  canvasTex('ring', 64, 24, (c) => {
+    c.strokeStyle = 'rgba(255,255,255,.95)';
+    c.lineWidth = 2.2;
+    c.beginPath();
+    c.ellipse(32, 12, 29, 9.5, 0, 0, Math.PI * 2);
+    c.stroke();
+  });
+
+/** a soft snowflake: bright core, fuzzy rim */
+export const flakeTex = () =>
+  canvasTex('flake', 24, 24, (c) => {
+    const g = c.createRadialGradient(12, 12, 0, 12, 12, 12);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.45, 'rgba(255,255,255,.85)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 24, 24);
+  });
+
+/** a long soft band of mist (fog drifts as a few of these) */
+export const mistTex = () =>
+  canvasTex('mist', 256, 64, (c) => {
+    const g = c.createRadialGradient(128, 32, 4, 128, 32, 128);
+    g.addColorStop(0, 'rgba(255,255,255,.9)');
+    g.addColorStop(0.5, 'rgba(255,255,255,.45)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.setTransform(1, 0, 0, 0.25, 0, 24);
+    c.fillStyle = g;
+    c.fillRect(0, 0, 256, 256);
+  });

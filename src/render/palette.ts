@@ -60,8 +60,10 @@ export function gradeAt(hour: number, weather: Weather): Grade {
     const grey = weather === 'storm' ? 0.55 : weather === 'cloudy' ? 0.3 : 0.42;
     g.skyTop = lerpColor(g.skyTop, 0x8e98a6, grey);
     g.skyBottom = lerpColor(g.skyBottom, weather === 'snow' ? 0xe6ecf2 : 0xb8c0c8, grey);
-    g.ambient = lerpColor(g.ambient, 0x9aa4b4, grey);
-    g.ambientAlpha = Math.max(g.ambientAlpha, grey * 0.5);
+    g.ambient = lerpColor(g.ambient, weather === 'storm' ? 0x6f7a8e : 0x9aa4b4, grey);
+    // rain and storms dim the whole scene, not only the sky
+    g.ambientAlpha = Math.max(g.ambientAlpha, weather === 'storm' ? 0.38 : weather === 'rain' ? 0.26 : grey * 0.5);
+    if (weather === 'storm') g.skyTop = lerpColor(g.skyTop, 0x4e5664, 0.35);
     g.sunAlpha *= 1 - grey;
     g.starAlpha *= 0.2;
     g.water = lerpColor(g.water, 0x7d8e9c, grey);

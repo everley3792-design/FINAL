@@ -9,6 +9,7 @@ import { game } from '../game';
 import { exportCustom, FREQ_ZH, freqOf, importCustom, quickEvent, type Freq } from '../content/custom';
 import type { Problem } from '../content/schema';
 import type { JournalEntry } from '../sim/life';
+import { swatch } from './Pals';
 
 const SPEEDS = [1, 4, 16, 64, 256, 1024];
 const MIN = 60_000;
@@ -17,12 +18,20 @@ const hm = (t: number) => { const d = new Date(t); return `${pad(d.getHours())}:
 const dayKey = (t: number) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}`; };
 const dayStart = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
+/** time-of-day buckets the journal is divided into (V5) */
+export const partOfDay = (t: number) => {
+  const h = new Date(t).getHours();
+  return h < 5 ? '深夜' : h < 8 ? '清晨' : h < 11 ? '上午' : h < 13 ? '中午' : h < 17 ? '下午' : h < 19 ? '傍晚' : '晚上';
+};
+
 export function Line({ e, onFav }: { e: JournalEntry; onFav?: () => void }) {
+  const pals = e.who.map((id) => game.roster.value.find((c) => c.id === id)).filter((c) => !!c).slice(0, 3);
   return (
     <li class={`${e.star ? 'star' : ''} ${e.fav ? 'fav' : ''}`}>
       <time>{hm(e.t)}</time>
       <div>
         <p>
+          {pals.length > 0 && <span class="j-who" aria-hidden="true">{pals.map((c) => <i key={c!.id} class="pal-av sm" style={swatch(c!)} />)}</span>}
           {e.note && <small>{e.note}・</small>}
           {e.text}
           {e.sfx && <span class="sfx">{e.sfx}</span>}

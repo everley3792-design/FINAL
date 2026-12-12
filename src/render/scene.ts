@@ -25,12 +25,17 @@ import { ART_TABLE_DEFAULT } from '../world/decorart';
 import { applyDecoSpots } from '../world/spots';
 import { SPOT, type SpotId } from '../world/spots';
 import { Text } from 'pixi.js';
-import { BACKDROP, PROP, roomSvg } from './locart';
+import { BACKDROP, PROP, roomSvg, type PropKind } from './locart';
 import { LINKS, LOC, type LocId } from '../world/locations';
 import { SHOW_AT, TOWN } from '../world/townspots';
 
 export type Anim = (t: number, night: number) => void;
-export interface SceneItem extends Container { anim?: Anim }
+export interface SceneItem extends Container {
+  anim?: Anim;
+  light?: (night: number) => void;
+  /** a lamp's or a lit window's light, in world coordinates: the stage draws it above the night tint so it stays warm */
+  glow?: Container;
+}
 
 const col = (v: string) => parseInt(resolveColor(v).replace('#', ''), 16);
 
@@ -763,17 +768,20 @@ export async function buildTown(id: LocId, px: number): Promise<Town> {
   if (loc.outdoor) {
     const bd = BACKDROP[id as 'plaza' | 'street' | 'beach' | 'forest'];
     await Promise.all([
-      tiles(bd.far, far, Math.min(px, 0.8), { l: -1000, t: 800, r: 2000, b: 1500 }),
+      tiles(bd.far, far, Math.min(px, 0.8), { l: -1000, t: 300, r: 2000, b: 1500 }),
       tiles(bd.ground, ground, Math.min(px, 1.0), { l: -1000, t: 1240, r: 2000, b: 2900 }),
     ]);
   } else {
     ground.addChild(new Graphics().rect(-1000, -500, 3600, 3600).fill(id === 'cafe' ? 0x3a2c22 : 0x2e2a22));
-    await tiles(roomSvg(id as 'cafe' | 'library'), ground, Math.min(px, 1.4), { l: 0, t: 520, r: 1600, b: 1780 });
+    await tiles(roomSvg(id as 'cafe' | 'library'), ground, Math.min(px, 1.4), { l: 0, t: 0, r: 1600, b: 2400 });
   }
   const layout = TOWN[id];
-  await Promise.all(layout.props.map(async (p) => {
+  await Promise.all(layout.props.map(async (p, i) => {
     const k = persp(p.y, id);
     const it = await svgObject(PROP[p.k], p.x, p.y, p.w * k, px, { flat: p.flat, flip: p.flip });
+    // drawn higher than it stands (spray over the fountain, steam over the counter): same depth, raised art
+    if (p.lift) it.y -= p.lift * k;
+    propLife(it, p.k, p.w * k, i);
     items.push(it);
     if (p.block) OBSTACLES.push({ x: p.x, y: p.y - 6, rx: p.block[0] * k, ry: p.block[1] * k, place: id });
   }));
@@ -782,6 +790,56 @@ export async function buildTown(id: LocId, px: number): Promise<Town> {
     items.push(...await Promise.all(LINKS.filter((l) => l.from === id && LOC.get(l.to)!.outdoor).map((l) => signpost(l, id, px))));
   }
   return { far, ground, items };
+}
+
+/**
+ * Small life in the town (V5): palms and grass sway, the crab sidles, the
+ * rabbit hops now and then, waves lap, the fountain sprays, the coffee
+ * steams, sunbeams breathe; street and floor lamps light up at dusk. All
+ * of it is a few transform writes per frame on items already drawn.
+ */
+function propLife(it: SceneItem, k: PropKind, w: number, i: number) {
+  const x0 = it.x, y0 = it.y, ph = i * 1.37, sx = it.scale.x;
+  const sway = ({ palm: 0.022, bush: 0.007, dunegrass: 0.035, pine: 0.009, wildflowers: 0.02, flowerbed: 0.012 } as Partial<Record<PropKind, number>>)[k];
+  if (sway) it.anim = (t) => { it.skew.x = Math.sin(t * 1.1 + ph) * sway; };
+  else if (k === 'crab') it.anim = (t) => { it.x = x0 + Math.sin(t * 0.45 + ph) * 46; it.y = y0 - Math.abs(Math.sin(t * 6)) * 1.5; };
+  else if (k === 'bunny') it.anim = (t) => { const c = (t * 0.22 + ph) % 1; it.y = y0 - (c < 0.1 ? Math.sin((c / 0.1) * Math.PI) * 16 : 0); };
+  else if (k === 'wave') it.anim = (t) => { it.alpha = 0.45 + 0.45 * Math.sin(t * 0.8 + ph); it.x = x0 + Math.sin(t * 0.4 + ph) * 22; };
+  else if (k === 'spray') it.anim = (t) => { it.scale.y = 1 + Math.sin(t * 5 + ph) * 0.07; it.alpha = 0.8 + 0.2 * Math.sin(t * 8.3); };
+  else if (k === 'steam') it.anim = (t) => { const c = (t * 0.32 + ph) % 1; it.y = y0 - c * 34; it.alpha = Math.sin(c * Math.PI) * 0.85; };
+  else if (k === 'beam') it.anim = (t, night) => { it.alpha = (0.5 + 0.22 * Math.sin(t * 0.35 + ph)) * (1 - night); };
+  else if (k === 'cat') it.anim = (t) => { it.scale.set(sx, 1 + Math.sin(t * 1.5 + ph) * 0.03); };
+  // lights at dusk: lamp heads with a pool on the ground under them, shop windows lit from inside
+  const SHOPS: PropKind[] = ['bakery', 'grocer', 'florist', 'toyshop', 'cafefront', 'libfront', 'tailor'];
+  let parts: [number, number, number, number, number][] = [];
+  if (k === 'lamp' || k === 'flamp') {
+    // the head of the lamp: 20 of 160 (street lamp) or 40 of 230 (floor lamp) units from the top
+    const [vw, vh, hy] = k === 'lamp' ? [40, 160, 20] : [80, 230, 40];
+    const u = w / vw;
+    parts = k === 'lamp'
+      ? [[0, -(vh - hy) * u, 3.5 * vw * u, 3.5 * vw * u, 0.7], [0, -2 * u, 5 * vw * u, 1.4 * vw * u, 0.32]]
+      : [[0, -(vh - hy) * u, 2.5 * vw * u, 2.5 * vw * u, 0.7], [0, -2 * u, 3 * vw * u, 0.8 * vw * u, 0.28]];
+  } else if (SHOPS.includes(k)) {
+    const u = w / 240, big = k === 'cafefront' || k === 'libfront';
+    parts = [[((big ? 90 : 105) - 120) * u, -115 * u, 190 * u, 104 * u, 0.5]];
+  }
+  if (parts.length) {
+    const g = new Container();
+    for (const [dx, dy, gw, gh, a] of parts) {
+      const sp = new Sprite(glowTex());
+      sp.anchor.set(0.5);
+      sp.tint = 0xffc978;
+      sp.blendMode = 'add';
+      sp.width = gw;
+      sp.height = gh;
+      sp.alpha = a;
+      sp.position.set(x0 + dx, y0 + dy);
+      g.addChild(sp);
+    }
+    g.alpha = 0;
+    it.glow = g;
+    it.light = (night) => { g.alpha = night > 0.05 ? Math.min(1, night * 1.2) : 0; };
+  }
 }
 
 /** The works lent to the library, drawn over its board (same frame as the `showboard` prop). */

@@ -1,7 +1,7 @@
 /** Companion roster + quick status. Profile/editor screens arrive in P4. */
 import { game } from '../game';
 import type { CharacterRecord } from '../sim/character';
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { EMO, emotion, NEED_ZH, NEEDS, relKey, type Identity, type Rel } from '../sim/life';
 import { chemistry, IDENTITY, nameFor, relLabel, romanceAllowed, STATE_ZH } from '../sim/social';
 import { ACTION } from '../sim/actions';
@@ -46,8 +46,22 @@ export function PalsPanel() {
   );
 }
 
+const NEED_IC: Record<string, string> = { hunger: '🍙', energy: '💤', fun: '🎈', social: '💬', solitude: '🌙', comfort: '🛋️', hygiene: '🫧', curiosity: '🔍' };
+type StTab = 'now' | 'self' | 'rels' | 'can';
+const ST_TABS: [StTab, string][] = [['now', '現在'], ['self', '個性'], ['rels', '關係'], ['can', '能力']];
+/** the sheet remembers the last tab while the game runs (open another pal: same tab) */
+let lastTab: StTab = 'now';
+
+/**
+ * A companion's status (V5 layout): a card that always shows who they are,
+ * how they feel and what they are doing, then four tabs — now (needs, wants,
+ * mood), self (personality, tastes, secrets), relationships and abilities
+ * (skills, job) — instead of one long scroll.
+ */
 export function StatusPanel({ id }: { id: string }) {
   void game.lifeVer.value; // re-render on sim changes
+  const [tab, setTabState] = useState<StTab>(lastTab);
+  const setTab = (t: StTab) => { lastTab = t; setTabState(t); game.haptic(4); };
   const c = game.roster.value.find((x) => x.id === id);
   const a = game.actor(id);
   const life = game.sim.life(id);
@@ -57,41 +71,65 @@ export function StatusPanel({ id }: { id: string }) {
   const act = life?.act ? ACTION.get(life.act.id) : null;
   const town = a && a.place !== 'out' && a.place !== 'home' ? LOC.get(a.place)!.name + '・' : '';
   const doing = a?.hidden ? (act ? `在家・${act.label}` : '在家裡') : town + (act ? (life!.act!.phase === 'go' ? `正要去${act.label}` : act.label) : a ? BODY_ZH[a.body] : '不在島上');
-  const wants = life ? dedupe(game.sim.choices(id)).slice(0, 3) : [];
   const arch = life ? archetype(life.pers.dims) : null;
-  const dims = life ? DIMS.map(([k, zh, hi, lo]) => ({ k, zh, hi, lo, v: life.pers.dims[k] })).sort((x, y) => Math.abs(y.v - 0.5) - Math.abs(x.v - 0.5)).slice(0, 5) : [];
-  const rels = life ? game.roster.value.filter((o) => o.id !== id).map((o) => ({ o, r: game.sim.doc.rels[relKey(id, o.id)] })) : [];
+  const well = life ? NEEDS.reduce((s, n) => s + life.needs[n], 0) / NEEDS.length : 0;
+  const lowest = life ? [...NEEDS].sort((x, y) => life.needs[x] - life.needs[y])[0] : null;
   return (
     <div class="status">
-      <div class="st-head">
-        <span class="pal-av big" style={swatch(c)} />
-        <div>
-          <b>{c.name}</b>
-          <em>{arch ? arch.name : c.sub || p.species}</em>
-        </div>
-        {emo && <span class="st-emo" title={emo[0]}>{emo[1]}<small>{emo[0]}</small></span>}
-      </div>
-      <div class="st-now"><span>現在</span><b>{doing}</b></div>
-      {life?.ill && <div class="st-ill">🤧 {life.ill.kind === 'tummy' ? '吃壞肚子了' : '感冒中'}，多讓他休息就會好起來。</div>}
-      {life && <MindCard id={id} life={life} />}
-
-      {life && (
-        <section>
-          <h4>需求</h4>
-          <div class="needs">
-            {NEEDS.map((n) => (
-              <div key={n} class="need">
-                <span>{NEED_ZH[n]}</span>
-                <i class="bar"><i style={{ width: `${Math.round(life.needs[n] * 100)}%`, background: barColor(life.needs[n]) }} /></i>
-              </div>
-            ))}
+      <div class="st-hero" style={{ '--pal': c.look.body, '--pal2': c.look.accent } as Record<string, string>}>
+        <div class="st-head">
+          <span class="pal-av big" style={swatch(c)} />
+          <div>
+            <b>{c.name}</b>
+            <em>{arch ? arch.name : c.sub || p.species}</em>
           </div>
-        </section>
+          {emo && <span class="st-emo" title={emo[0]}>{emo[1]}<small>{emo[0]}</small></span>}
+        </div>
+        <div class="st-now"><span>現在</span><b>{doing}</b></div>
+        {life && (
+          <div class="st-well" title="八項需求的平均">
+            <i class="bar"><i style={{ width: `${Math.round(well * 100)}%`, background: barColor(well) }} /></i>
+            <small>{well > 0.66 ? '過得很好' : well > 0.4 ? '還不錯' : '需要照顧'}{lowest && life.needs[lowest] < 0.3 ? `・最缺：${NEED_IC[lowest]} ${NEED_ZH[lowest]}` : ''}</small>
+          </div>
+        )}
+      </div>
+      {life?.ill && <div class="st-ill">🤧 {life.ill.kind === 'tummy' ? '吃壞肚子了' : '感冒中'}，多讓牠休息就會好起來。</div>}
+      {life && (
+        <div class="seg st-tabs" role="tablist">
+          {ST_TABS.map(([k, zh]) => <button key={k} role="tab" aria-selected={tab === k} class={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{zh}</button>)}
+        </div>
       )}
+      {(!life || tab === 'now') && <NowTab id={id} />}
+      {life && tab === 'self' && <SelfTab id={id} />}
+      {life && tab === 'rels' && <RelsTab id={id} />}
+      {life && tab === 'can' && <Skills id={id} />}
+    </div>
+  );
+}
 
+function NowTab({ id }: { id: string }) {
+  void game.lifeVer.value; // its own subscription: with signals, a child whose props did not change is not redrawn
+  const c = game.roster.value.find((x) => x.id === id)!;
+  const life = game.sim.life(id);
+  const wants = life ? dedupe(game.sim.choices(id)).slice(0, 3) : [];
+  if (!life) return c.persona.bio ? <p class="st-bio">{c.persona.bio}</p> : null;
+  return (
+    <>
+      <MindCard id={id} life={life} />
+      <section>
+        <h4>需求</h4>
+        <div class="needs">
+          {NEEDS.map((n) => (
+            <div key={n} class={`need ${life.needs[n] < 0.25 ? 'low' : ''}`}>
+              <span><i aria-hidden="true">{NEED_IC[n]}</i>{NEED_ZH[n]}</span>
+              <i class="bar"><i style={{ width: `${Math.round(life.needs[n] * 100)}%`, background: barColor(life.needs[n]) }} /></i>
+            </div>
+          ))}
+        </div>
+      </section>
       {wants.length > 0 && (
         <section>
-          <h4>現在想做的事</h4>
+          <h4>現在想做的事<small>點一下就讓牠去做</small></h4>
           <div class="wants">
             {wants.map((w) => (
               <button key={w.act.id + (w.partner ?? '')} class="want" onClick={() => game.doAction(id, w.act.id)}>
@@ -102,74 +140,94 @@ export function StatusPanel({ id }: { id: string }) {
           </div>
         </section>
       )}
-
-      {life && <Skills id={id} />}
-
-      {life && life.moodlets.length > 0 && (
+      {life.moodlets.length > 0 && (
         <section>
           <h4>心情</h4>
           <div class="st-tags mood">{life.moodlets.map((m) => <i key={m.id} class={m.v >= 0 ? 'pos' : 'neg'}>{EMO[m.emo][1]} {m.text}</i>)}</div>
         </section>
       )}
+      {life.memories.length > 0 && (
+        <section>
+          <h4>最近的記憶</h4>
+          <ul class="mems">{life.memories.slice(0, 5).map((m) => <li key={m.id}><span>{EMO[m.emo][1]}</span>{m.text}</li>)}</ul>
+        </section>
+      )}
+    </>
+  );
+}
 
+function SelfTab({ id }: { id: string }) {
+  void game.lifeVer.value; // its own subscription: with signals, a child whose props did not change is not redrawn
+  const c = game.roster.value.find((x) => x.id === id)!;
+  const p = c.persona;
+  const life = game.sim.life(id)!;
+  const arch = archetype(life.pers.dims);
+  const dims = DIMS.map(([k, zh, hi, lo]) => ({ k, zh, hi, lo, v: life.pers.dims[k] })).sort((x, y) => Math.abs(y.v - 0.5) - Math.abs(x.v - 0.5)).slice(0, 5);
+  return (
+    <>
       {p.bio && <p class="st-bio">{p.bio}</p>}
-
-      {life && (
+      <section>
+        <h4>個性</h4>
+        <p class="st-arch"><b>{arch.name}</b>{arch.desc}</p>
+        <div class="st-tags">{life.pers.traits.map((t) => <i key={t} title={TRAIT.get(t)?.desc}>{TRAIT.get(t)?.name ?? t}</i>)}</div>
+        <div class="dims">
+          {dims.map((d) => (
+            <div key={d.k} class="dim">
+              <span>{d.zh}</span>
+              <i class="bar two"><i style={{ left: `${Math.round(Math.min(d.v, 0.5) * 100)}%`, width: `${Math.round(Math.abs(d.v - 0.5) * 100)}%` }} /></i>
+              <em>{d.v >= 0.5 ? d.hi : d.lo}</em>
+            </div>
+          ))}
+        </div>
+      </section>
+      {(p.likes.length > 0 || p.dislikes.length > 0) && (
         <section>
-          <h4>個性</h4>
-          {arch && <p class="hint">{arch.desc}</p>}
-          <div class="st-tags">{life.pers.traits.map((t) => <i key={t} title={TRAIT.get(t)?.desc}>{TRAIT.get(t)?.name ?? t}</i>)}</div>
-          <div class="dims">
-            {dims.map((d) => (
-              <div key={d.k} class="dim">
-                <span>{d.zh}</span>
-                <i class="bar"><i style={{ width: `${Math.round(d.v * 100)}%` }} /></i>
-                <em>{d.v >= 0.5 ? d.hi : d.lo}</em>
-              </div>
-            ))}
-          </div>
+          <h4>設定上的好惡</h4>
+          {p.likes.length > 0 && <div class="st-tags"><span>喜歡</span>{p.likes.map((x) => <i key={x}>{x}</i>)}</div>}
+          {p.dislikes.length > 0 && <div class="st-tags neg"><span>不喜歡</span>{p.dislikes.map((x) => <i key={x}>{x}</i>)}</div>}
         </section>
       )}
-
-      {rels.length > 0 && (
-        <section>
-          <h4>關係</h4>
-          {rels.map(({ o, r }) => <RelCard key={o.id} self={id} o={o} r={r} />)}
-        </section>
-      )}
-
-      {life?.secrets && life.secrets.length > 0 && (
+      <Tastes id={id} />
+      {life.secrets && life.secrets.length > 0 && (
         <section>
           <h4>祕密</h4>
           <ul class="mems">
             {life.secrets.map((x) => (
-              <li key={x.id}>🔒 {x.text}<small class="hint"> — {x.known.length ? `${x.known.map((k) => game.sim.name(k)).join('、')}知道` : '只有自己知道'}</small></li>
+              <li key={x.id}><span>🔒</span>{x.text}<small class="hint"> — {x.known.length ? `${x.known.map((k) => game.sim.name(k)).join('、')}知道` : '只有自己知道'}</small></li>
             ))}
           </ul>
         </section>
       )}
+    </>
+  );
+}
 
-      {life && life.memories.length > 0 && (
-        <section>
-          <h4>記憶</h4>
-          <ul class="mems">{life.memories.slice(0, 5).map((m) => <li key={m.id}>{EMO[m.emo][1]} {m.text}</li>)}</ul>
-        </section>
-      )}
-
-      {p.likes.length > 0 && <div class="st-tags"><span>喜歡</span>{p.likes.map((x) => <i key={x}>{x}</i>)}</div>}
-      {p.dislikes.length > 0 && <div class="st-tags neg"><span>不喜歡</span>{p.dislikes.map((x) => <i key={x}>{x}</i>)}</div>}
-    </div>
+function RelsTab({ id }: { id: string }) {
+  void game.lifeVer.value; // its own subscription: with signals, a child whose props did not change is not redrawn
+  // closest first, ordered once when the tab opens: a card never jumps away while it is being edited
+  const order = useMemo(() => {
+    const close = (o: string) => { const r = game.sim.doc.rels[relKey(id, o)]; return (r?.aff ?? 0) + (r?.fam ?? 0); };
+    return game.roster.value.filter((o) => o.id !== id).map((o) => o.id).sort((x, y) => close(y) - close(x));
+  }, [id]);
+  const rank = (o: string) => { const i = order.indexOf(o); return i < 0 ? order.length : i; };
+  const rels = game.roster.value.filter((o) => o.id !== id).map((o) => ({ o, r: game.sim.doc.rels[relKey(id, o.id)] }))
+    .sort((x, y) => rank(x.o.id) - rank(y.o.id));
+  if (!rels.length) return <p class="hint">島上還沒有別的夥伴。</p>;
+  return (
+    <section>
+      <h4>關係<small>點開可以看細節、改稱呼和身分</small></h4>
+      {rels.map(({ o, r }) => <RelCard key={o.id} self={id} o={o} r={r} />)}
+    </section>
   );
 }
 
 const DOW = ['日', '一', '二', '三', '四', '五', '六'];
 
-/** Skills, part-time job, wish and the gift tastes found so far (P9). */
+/** Skills and the part-time job (P9), on the abilities tab. */
 function Skills({ id }: { id: string }) {
   const life = game.sim.life(id)!;
   const [pickJob, setPickJob] = useState(false);
   const job = life.job ? JOB.get(life.job) : null;
-  const found = Object.entries(life.likesFound ?? {}).sort((a, b) => b[1] - a[1]);
   const sk = SKILLS.map((s) => { const xp = life.skills?.[s.id] ?? 0, l = level(xp); return { s, l, frac: l >= MAX_LV ? 1 : (xp - xpFor(l)) / (xpFor(l + 1) - xpFor(l)) }; });
   return (
     <>
@@ -208,6 +266,17 @@ function Skills({ id }: { id: string }) {
           </ul>
         )}
       </section>
+    </>
+  );
+}
+
+/** The wish and the gift tastes found so far (P9), on the personality tab. */
+function Tastes({ id }: { id: string }) {
+  void game.lifeVer.value; // its own subscription: with signals, a child whose props did not change is not redrawn
+  const life = game.sim.life(id)!;
+  const found = Object.entries(life.likesFound ?? {}).sort((a, b) => b[1] - a[1]);
+  return (
+    <>
       {(life.wish || found.length > 0) && (
         <section>
           <h4>喜好</h4>

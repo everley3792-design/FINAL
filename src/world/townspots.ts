@@ -22,6 +22,8 @@ export interface PropAt {
   block?: [number, number];
   /** sign text (gates) */
   label?: string;
+  /** art raised this far above its depth point (world units before depth scaling) */
+  lift?: number;
 }
 
 export interface TownSpot { id: string; name: string; use: { x: number; y: number; face: 1 | -1; elev?: number }[] }
@@ -50,6 +52,15 @@ export const TOWN: Record<LocId, { props: PropAt[]; spots: TownSpot[] }> = {
       { k: 'lamp', x: X(0.9), y: Y(0.86), w: 50, block: [10, 6] },
       { k: 'planter', x: X(-0.35), y: Y(0.7), w: 130, block: [50, 10] },
       { k: 'planter', x: X(1.38), y: Y(0.72), w: 130, block: [50, 10] },
+      // V5: life around the square, and hedges framing the front corners
+      { k: 'spray', x: X(0.5), y: Y(0.8) + 1, w: 150, lift: 222 },
+      { k: 'flowerbed', x: X(0.03), y: Y(0.885), w: 200, flat: true, block: [80, 14] },
+      { k: 'flowerbed', x: X(1.3), y: Y(0.78), w: 190, flat: true, block: [76, 14] },
+      { k: 'bikerack', x: X(0.68), y: Y(0.67), w: 200, block: [80, 8] },
+      { k: 'icecart', x: X(-0.02), y: Y(0.74), w: 160, block: [56, 10] },
+      { k: 'cat', x: X(1.33), y: Y(0.69), w: 70 },
+      { k: 'bush', x: X(-0.43), y: Y(1.12), w: 320 },
+      { k: 'bush', x: X(1.43), y: Y(1.125), w: 300, flip: true },
     ],
     spots: [
       { id: 'plaza.fountain', name: '噴水池', use: [u(X(0.5) - 290, Y(0.82), 1), u(X(0.5) + 290, Y(0.82), -1), u(X(0.5), Y(0.86), 1)] },
@@ -77,6 +88,19 @@ export const TOWN: Record<LocId, { props: PropAt[]; spots: TownSpot[] }> = {
       { k: 'lamp', x: X(0.35), y: Y(0.76), w: 50, block: [10, 6] },
       { k: 'lamp', x: X(1.2), y: Y(0.76), w: 50, block: [10, 6] },
       { k: 'planter', x: X(-0.3), y: Y(0.95), w: 130, block: [50, 10] },
+      // V5: things outside the shops, a cat on the step, hedges in front
+      { k: 'aframe', x: X(-0.17), y: SHOP_Y + 92, w: 70, block: [16, 6] },
+      { k: 'crates', x: X(0.11), y: SHOP_Y + 84, w: 150, block: [52, 8] },
+      { k: 'aframe', x: X(0.39), y: SHOP_Y + 92, w: 70, block: [16, 6] },
+      { k: 'bikerack', x: X(0.66), y: SHOP_Y + 92, w: 190, block: [72, 8] },
+      { k: 'cat', x: X(1.17), y: SHOP_Y + 46, w: 62 },
+      { k: 'planter', x: X(0.47), y: Y(0.96), w: 120, block: [46, 10] },
+      { k: 'bush', x: X(0.28), y: Y(1.065), w: 200, block: [72, 10] },
+      { k: 'bush', x: X(0.72), y: Y(1.07), w: 190, flip: true, block: [68, 10] },
+      { k: 'lamp', x: X(0.05), y: Y(1.0), w: 50, block: [10, 6] },
+      { k: 'lamp', x: X(1.2), y: Y(1.0), w: 50, block: [10, 6] },
+      { k: 'bush', x: X(-0.43), y: Y(1.12), w: 300 },
+      { k: 'bush', x: X(1.43), y: Y(1.12), w: 300, flip: true },
     ],
     spots: [
       { id: 'street.bakery', name: '麵包店', use: [front(X(-0.3), -30), front(X(-0.3), 40)] },
@@ -100,6 +124,16 @@ export const TOWN: Record<LocId, { props: PropAt[]; spots: TownSpot[] }> = {
       { k: 'shells', x: X(0.25), y: Y(0.69), w: 260, flat: true },
       { k: 'tower', x: X(1.25), y: Y(1.0), w: 170, block: [50, 10] },
       { k: 'driftwood', x: X(-0.05), y: Y(1.03), w: 260 },
+      // V5: palms behind, a beached boat, a towel and a bucket, a crab about its business, dune grass in front
+      { k: 'palm', x: X(-0.4), y: Y(0.7), w: 270, block: [24, 8] },
+      { k: 'palm', x: X(1.42), y: Y(0.745), w: 240, flip: true, block: [22, 8] },
+      { k: 'boat', x: X(-0.3), y: Y(0.965), w: 280, block: [110, 12] },
+      { k: 'towel', x: X(0.63), y: Y(0.86), w: 220, flat: true },
+      { k: 'bucket', x: X(0.58), y: Y(1.03), w: 84 },
+      { k: 'crab', x: X(0.3), y: Y(0.765), w: 58 },
+      { k: 'dunegrass', x: X(-0.4), y: Y(1.12), w: 220 },
+      { k: 'dunegrass', x: X(0.22), y: Y(1.14), w: 160 },
+      { k: 'dunegrass', x: X(1.4), y: Y(1.125), w: 230, flip: true },
     ],
     spots: [
       { id: 'beach.pier', name: '棧橋', use: [u(X(1.04), Y(0.69), 1), u(X(1.24), Y(0.695), -1)] },
@@ -124,6 +158,18 @@ export const TOWN: Record<LocId, { props: PropAt[]; spots: TownSpot[] }> = {
       { k: 'fern', x: X(-0.38), y: Y(0.74), w: 130 },
       { k: 'fern', x: X(0.55), y: Y(0.9), w: 110 },
       { k: 'fern', x: X(1.4), y: Y(0.68), w: 120 },
+      // V5: pines behind, a stump, wildflowers, a rabbit, sunbeams through the leaves, bushes in front
+      { k: 'pine', x: X(-0.42), y: Y(0.64), w: 240, block: [24, 8] },
+      { k: 'pine', x: X(0.98), y: Y(0.625), w: 210, block: [22, 8] },
+      { k: 'pine', x: X(1.3), y: Y(0.645), w: 250, block: [24, 8] },
+      { k: 'stump', x: X(0.84), y: Y(0.955), w: 120, block: [40, 8] },
+      { k: 'wildflowers', x: X(0.04), y: Y(1.0), w: 240, flat: true },
+      { k: 'wildflowers', x: X(1.02), y: Y(0.715), w: 200, flat: true },
+      { k: 'bunny', x: X(0.48), y: Y(0.685), w: 54 },
+      { k: 'beam', x: X(0.22), y: Y(1.1), w: 260 },
+      { k: 'beam', x: X(1.06), y: Y(1.1), w: 230 },
+      { k: 'bush', x: X(-0.43), y: Y(1.12), w: 320 },
+      { k: 'bush', x: X(1.43), y: Y(1.125), w: 300, flip: true },
     ],
     spots: [
       { id: 'forest.tree', name: '貓頭鷹大樹', use: [u(X(0.14), Y(0.72), -1), u(X(-0.05), Y(0.72), 1)] },
@@ -146,6 +192,18 @@ export const TOWN: Record<LocId, { props: PropAt[]; spots: TownSpot[] }> = {
       { k: 'piano', x: 1330, y: 1440, w: 220, block: [90, 16] },
       { k: 'gameshelf', x: 330, y: 1430, w: 200, block: [80, 14] },
       { k: 'plantpot', x: 160, y: 1700, w: 90, block: [26, 8] },
+      // V5: stools at the bar, steam off the machine, a menu board, a rug under the tables, a coat rack and a reading lamp
+      { k: 'steam', x: 416, y: 1186, w: 46, lift: 176 },
+      { k: 'stool', x: 368, y: 1236, w: 56 },
+      { k: 'stool', x: 692, y: 1236, w: 56 },
+      { k: 'menu', x: 975, y: 1300, w: 80, block: [22, 6] },
+      { k: 'rug', x: 875, y: 1560, w: 560, flat: true },
+      { k: 'coatrack', x: 1405, y: 1250, w: 74, block: [16, 6] },
+      { k: 'armchair', x: 262, y: 1590, w: 140, block: [52, 12] },
+      { k: 'flamp', x: 1450, y: 1660, w: 60, block: [12, 6] },
+      { k: 'cat', x: 1010, y: 1705, w: 62 },
+      { k: 'plantpot', x: 110, y: 2010, w: 170 },
+      { k: 'plantpot', x: 1500, y: 2030, w: 160, flip: true },
     ],
     spots: [
       { id: 'cafe.counter', name: '吧台', use: [u(470, 1250, 1), u(600, 1250, -1)] },
@@ -168,6 +226,16 @@ export const TOWN: Record<LocId, { props: PropAt[]; spots: TownSpot[] }> = {
       { k: 'checkout', x: 300, y: 1560, w: 260, block: [110, 18] },
       { k: 'nook', x: 1390, y: 1560, w: 200, block: [80, 14] },
       { k: 'showboard', x: SHOW_AT.x, y: SHOW_AT.y, w: SHOW_AT.w, block: [70, 10] },
+      // V5: a rolling ladder, a reading corner with a lamp, stacks of books, a rug under the table
+      { k: 'ladder', x: 605, y: 1158, w: 96 },
+      { k: 'armchair', x: 250, y: 1360, w: 150, block: [56, 12] },
+      { k: 'flamp', x: 168, y: 1300, w: 60, block: [12, 6] },
+      { k: 'books', x: 965, y: 1310, w: 104 },
+      { k: 'books', x: 1300, y: 1700, w: 90 },
+      { k: 'rug', x: 800, y: 1525, w: 600, flat: true },
+      { k: 'plantpot', x: 1450, y: 1232, w: 80, block: [22, 6] },
+      { k: 'plantpot', x: 100, y: 2020, w: 170 },
+      { k: 'books', x: 1480, y: 2000, w: 150 },
     ],
     spots: [
       { id: 'library.shelves', name: '書架', use: [u(440, 1200, 1), u(780, 1200, -1)] },

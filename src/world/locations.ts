@@ -54,7 +54,7 @@ const outdoor = (id: LocId, name: string, blurb: string): LocDef => ({
   overview: { x: X(0.5), y: Y(0.84), z: 0.62 }, zoomIn: 1.2,
 });
 const indoor = (id: LocId, name: string, blurb: string, hours: [number, number]): LocDef => ({
-  id, name, blurb, outdoor: false, bounds: IN_B, floor: IN_FLOOR, clamp: { l: 0, r: 1600, t: 480, b: 1800 }, zoom: [0.75, 2.4],
+  id, name, blurb, outdoor: false, bounds: IN_B, floor: IN_FLOOR, clamp: { l: 0, r: 1600, t: 0, b: 2400 }, zoom: [0.75, 2.4],
   overview: { x: 800, y: 1330, z: 0.78 }, zoomIn: 1.15, hours,
 });
 

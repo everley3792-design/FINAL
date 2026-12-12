@@ -43,6 +43,7 @@ await G(([a, b]) => {
   g.statusOf.value = a;
 }, ids);
 await page.waitForTimeout(600);
+await page.locator('.st-tabs button', { hasText: '關係' }).click();
 check('relationship cards render', (await page.locator('.rel-head').count()) === ids.length - 1);
 const head = page.locator('.rel-head').first();
 check('card shows the state label', /好友/.test(await head.textContent()), await head.textContent());

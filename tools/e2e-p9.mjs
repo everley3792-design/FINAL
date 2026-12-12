@@ -130,6 +130,7 @@ check('giving a wished-for thing makes the wish come true (+reward, once)', wish
 
 // ---- status sheet: skills + job
 await G((id) => { window.OCS.statusOf.value = id; }, ids[0]);
+await page.locator('.st-tabs button', { hasText: '能力' }).click();
 await page.waitForSelector('.skills .skill');
 check('the status sheet shows all seven skills', (await page.locator('.skills .skill').count()) === 7);
 await page.locator('.status button:has-text("找工作")').click();

@@ -21,6 +21,7 @@ import type { GameClock, Weather } from '../core/clock';
 import type { RenderBudget } from '../core/quality';
 import { gradeAt, lerpColor, type Grade } from './palette';
 import { cloudTex, dotTex, glowTex, rampTex, sparkTex, streakTex } from './textures';
+import { flakeLook, WeatherFx } from './weatherfx';
 import { decorate } from './scene';
 import { buildFestDeco, Fireworks, glowFestDeco, type FestDeco } from './festive';
 import { Critters } from './critters';
@@ -37,6 +38,7 @@ import { Actor } from '../world/actor';
 import { OBSTACLES, persp, walkable, X, Y, type Obstacle, type Place } from '../world/space';
 
 interface Particle { s: Sprite; vx: number; vy: number }
+const CLOUD_TINT: Partial<Record<Weather, number>> = { cloudy: 0xe4e8ee, rain: 0xc3cad3, storm: 0x8c95a3, snow: 0xf1f4f8, fog: 0xe8ecf0 };
 export type CamMode = 'follow' | 'free' | 'overview' | 'auto';
 
 const ZOOM = (p: Place) => LOC.get(p)!.zoom;
@@ -54,6 +56,7 @@ export class Stage {
   private moon!: Sprite;
   private stars = new Container();
   private clouds: { s: Sprite; v: number }[] = [];
+  private cloudRGB = [255, 255, 255];
   private planes!: Record<Place, Plane>;
   outdoor!: Outdoor;
   private interior!: Interior;
@@ -105,8 +108,13 @@ export class Stage {
   private ambient!: Sprite;
   private curtain!: Sprite;
   private fx = new Container();
+  /** V5: puddles, snow cover, mist and lightning */
+  readonly wfx = new WeatherFx();
   /** Screen-space overlay (speech bubbles, markers): not zoomed, not tinted. */
   overlay = new Container();
+  /** lamp light per place, above the night tint, moved with the place's world plane */
+  private lights = new Container();
+  private lightsOf: Partial<Record<Place, Container>> = {};
   private particles: Particle[] = [];
   /** P9 festivals: plaza dressing + night fireworks */
   private fest: FestDef | null = null;
@@ -122,6 +130,7 @@ export class Stage {
   private grade?: Grade;
   private budget!: RenderBudget;
   private weather: Weather = 'clear';
+  private weatherSeen = false;
   private t = 0;
   private reduced = false;
   actors: Actor[] = [];
@@ -241,7 +250,7 @@ export class Stage {
     };
     const po = mk(out.items);
     const tk = performance.now();
-    po.root.addChild(out.far, this.bake(out.ground, px), out.live, po.world);
+    po.root.addChild(out.far, this.bake(out.ground, px), out.live, this.wfx.layer('out'), po.world);
     performance.measure('ocs:bake', { start: tk, end: performance.now() });
     const ph = mk(home.items);
     // warm dark surround so zooming out inside never shows the sky
@@ -261,7 +270,7 @@ export class Stage {
     this.curtain = new Sprite(W);
     this.curtain.tint = 0x2a211a;
     this.curtain.alpha = 0;
-    this.app.stage.addChild(this.sky, po.root, ph.root, ...Object.values(town).map((p) => p.root), this.ambient, this.critters.root, this.fireworks.root, this.fx, this.overlay, this.curtain);
+    this.app.stage.addChild(this.sky, po.root, ph.root, ...Object.values(town).map((p) => p.root), this.ambient, this.lights, this.critters.root, this.fireworks.root, this.fx, this.wfx.screen, this.overlay, this.curtain);
   }
 
   /**
@@ -332,6 +341,8 @@ export class Stage {
     const root = this.planes[this.viewPlace].root;
     root.scale.set(s);
     root.position.set(W / 2 - c.x * s, H / 2 - c.y * s);
+    this.lights.scale.set(s);
+    this.lights.position.copyFrom(root.position);
     const far = this.viewPlace === 'out' ? this.outdoor.far : this.planes[this.viewPlace].town?.far;
     if (far && isOutdoor(this.viewPlace)) {
       // the far layer (sea + hills) drifts a little slower than the ground: depth
@@ -353,10 +364,22 @@ export class Stage {
     c.mode = mode;
     if (followId !== undefined) c.followId = followId;
     if (mode === 'follow' && !c.followId) c.followId = this.actors[0]?.rec.id ?? null;
-    if (mode === 'overview') { const o = OVERVIEW(this.viewPlace); c.tx = o.x; c.ty = o.y; c.tz = o.z; }
+    if (mode === 'overview') { const o = this.overviewOf(this.viewPlace); c.tx = o.x; c.ty = o.y; c.tz = o.z; }
     if (mode === 'auto') c.autoAt = 0;
     if (mode === 'follow' || mode === 'auto') c.tz = this.zoomOf[this.viewPlace];
     this.onView?.(this.viewPlace, mode);
+  }
+
+  /**
+   * The overview framing. On a tall phone the town places (laid out two
+   * screens wide) would sit as a band in a column of sky, or of dark around a
+   * room: there the overview comes in closer and sits lower, and you pan for
+   * the edges. The island keeps its own framing.
+   */
+  private overviewOf(place: Place) {
+    const o = OVERVIEW(place), W = this.app.screen.width, H = this.app.screen.height;
+    if (place === 'out' || place === 'home' || H / W < 1.45) return o;
+    return isOutdoor(place) ? { x: o.x, y: Y(0.635), z: 0.8 } : { x: o.x, y: 1200, z: 0.92 };
   }
 
   /** Switch the visible place (fades through a curtain). */
@@ -374,7 +397,13 @@ export class Stage {
       pl.town = t;
       pl.root.addChildAt(t.far, 0);
       pl.root.addChildAt(t.ground, 1);
+      if (isOutdoor(place)) pl.root.addChildAt(this.wfx.layer(place), 2);
       pl.items = t.items;
+      const lc = new Container();
+      for (const it of t.items) if (it.glow) lc.addChild(it.glow);
+      lc.visible = this.viewPlace === place;
+      this.lightsOf[place] = lc;
+      this.lights.addChild(lc);
       for (const it of t.items) pl.world.addChild(it);
       if (place === 'library') void this.refreshShow();
     }));
@@ -399,6 +428,7 @@ export class Stage {
 
   private lastView: Place = 'out';
   private swapView(place: Place) {
+    for (const [p, lc] of Object.entries(this.lightsOf)) lc!.visible = p === place;
     this.lastView = this.viewPlace;
     this.zoomOf[this.viewPlace] = this.cam.mode === 'overview' ? this.zoomOf[this.viewPlace] : this.cam.z;
     this.planes[this.viewPlace].root.visible = false;
@@ -419,7 +449,7 @@ export class Stage {
       c.tx = c.x = d.x; c.ty = c.y = d.y;
     }
     c.z = c.tz = this.zoomOf[place];
-    if (c.mode === 'overview') { const o = OVERVIEW(place); c.tx = o.x; c.ty = o.y; c.tz = o.z; }
+    if (c.mode === 'overview') { const o = this.overviewOf(place); c.tx = o.x; c.ty = o.y; c.tz = o.z; }
     this.fx.visible = isOutdoor(place);
     this.snap();
     this.onView?.(place, c.mode);
@@ -633,23 +663,45 @@ export class Stage {
 
   setWeather(w: Weather, force = false) {
     if (w === this.weather && !force) return;
+    if (!this.weatherSeen) {
+      // the first weather of a session is already there, not arriving
+      if (!this.wfx.wet && !this.wfx.cover && !this.wfx.fog) this.wfx.settle(w);
+      const ct = CLOUD_TINT[w] ?? 0xffffff;
+      this.cloudRGB = [(ct >> 16) & 255, (ct >> 8) & 255, ct & 255];
+    }
+    this.weatherSeen = true;
     this.weather = w;
     for (const p of this.particles) p.s.destroy();
     this.particles = [];
     const rainy = w === 'rain' || w === 'storm';
     const snowy = w === 'snow';
     if (!rainy && !snowy) return;
-    const n = Math.round((rainy ? (w === 'storm' ? 160 : 110) : 90) * this.budget.particles * (this.reduced ? 0.3 : 1));
+    const n = Math.round((rainy ? (w === 'storm' ? 170 : 120) : 110) * this.budget.particles * (this.reduced ? 0.3 : 1));
     const W = this.app.screen.width, H = this.app.screen.height;
+    const storm = w === 'storm';
     for (let i = 0; i < n; i++) {
-      const s = new Sprite(rainy ? streakTex() : dotTex());
-      s.alpha = rainy ? 0.45 : 0.85;
-      s.tint = rainy ? 0xdfe9f5 : 0xffffff;
-      if (snowy) s.scale.set(0.4 + hash01(i) * 0.6);
-      s.rotation = rainy ? 0.18 : 0;
-      s.position.set(hash01(i * 13) * W, hash01(i * 29) * H);
-      this.fx.addChild(s);
-      this.particles.push({ s, vx: rainy ? -110 : 8 + hash01(i) * 14, vy: rainy ? 620 + hash01(i * 3) * 160 : 30 + hash01(i * 5) * 30 });
+      if (rainy) {
+        const s = new Sprite(streakTex());
+        // near drops longer and brighter, far ones faint: rain with some depth
+        const near = hash01(i * 7) < 0.4;
+        s.alpha = near ? 0.62 : 0.38;
+        s.tint = 0xe3edf7;
+        s.scale.set(near ? 1.1 : 0.8, near ? 1.5 : 1);
+        s.rotation = storm ? 0.3 : 0.18;
+        s.position.set(hash01(i * 13) * W, hash01(i * 29) * H);
+        this.fx.addChild(s);
+        const v = (near ? 760 : 560) + hash01(i * 3) * 160;
+        this.particles.push({ s, vx: -v * Math.tan(s.rotation), vy: v });
+      } else {
+        const f = flakeLook(i);
+        const s = new Sprite(f.tex);
+        s.anchor.set(0.5);
+        s.alpha = f.alpha;
+        s.scale.set(f.scale);
+        s.position.set(hash01(i * 13) * W, hash01(i * 29) * H);
+        this.fx.addChild(s);
+        this.particles.push({ s, vx: f.vx, vy: f.vy });
+      }
     }
   }
 
@@ -719,10 +771,24 @@ export class Stage {
 
     const amb = this.budget.ambient && !this.reduced;
     if (amb) {
-      if (out) for (const cl of this.clouds) { cl.s.x += cl.v * dt; if (cl.s.x > W + 140) cl.s.x = -140; }
+      const gust = this.weather === 'wind' ? 4 : this.weather === 'storm' ? 3 : 1;
+      if (out) for (const cl of this.clouds) { cl.s.x += cl.v * gust * dt; if (cl.s.x > W + 140) cl.s.x = -140; }
       for (const it of this.planes[this.viewPlace].items) it.anim?.(this.t, dusk);
     }
+    // lamps light up at dusk whatever the motion setting
+    for (const it of this.planes[this.viewPlace].items) it.light?.(dusk);
     if (this.festDeco && this.viewPlace === 'plaza') glowFestDeco(this.festDeco, dusk, this.t);
+    if (out) {
+      // rain clouds are grey, storm clouds heavy; the tint eases so a change of weather drifts in
+      const ct = CLOUD_TINT[this.weather] ?? 0xffffff, c3 = this.cloudRGB;
+      const k = Math.min(1, dt * 0.8);
+      c3[0] += (((ct >> 16) & 255) - c3[0]) * k;
+      c3[1] += (((ct >> 8) & 255) - c3[1]) * k;
+      c3[2] += ((ct & 255) - c3[2]) * k;
+      const tint = (Math.round(c3[0]) << 16) | (Math.round(c3[1]) << 8) | Math.round(c3[2]);
+      for (const cl of this.clouds) cl.s.tint = tint;
+    }
+    this.wfx.update(dt, this.t, this.viewPlace, out, this.weather, amb, this.budget.particles, W, H);
     this.critters.update(dt, {
       place: this.viewPlace, outdoor: out, hour, season: this.clock.season(), weather: this.weather, dusk,
       amount: amb && !this.pendingView ? this.budget.particles : 0, W, H, proj: this.proj, unproj: this.unproj, px: this.planes[this.viewPlace].root.scale.x,
@@ -733,7 +799,7 @@ export class Stage {
       for (const p of this.particles) {
         p.s.x += p.vx * dt;
         p.s.y += p.vy * dt;
-        if (this.weather === 'snow') p.s.x += Math.sin(this.t * 1.5 + p.s.y * 0.02) * 0.4;
+        if (this.weather === 'snow') p.s.x += Math.sin(this.t * 1.2 + p.s.y * 0.015 + p.vy) * 0.5;
         if (p.s.y > H) { p.s.y = -20; p.s.x = Math.random() * (W + 100); }
         if (p.s.x < -30) p.s.x = W + 20;
       }
