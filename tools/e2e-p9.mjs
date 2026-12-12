@@ -187,7 +187,13 @@ const sparks = await G(() => window.OCS.stage.sparks);
 check('fireworks burst in the night sky', sparks > 0, `sparks=${sparks}`);
 await page.screenshot({ path: path.join(out, 'p9-festival.png') });
 // going (the sim has started them on it, or it's what they want next) — once there, repetition makes them mingle instead
-const gath = await G(() => { const g = window.OCS; return g.stage.actors.map((a) => { const id = a.rec.id; return (g.sim.recent.get(id) ?? []).includes('fest_gather') || g.sim.choices(id).slice(0, 3).some((c) => c.act.id === 'fest_gather'); }); });
+// the clock jumped from late morning: they first finish what they were doing (a picnic, the garden), so look for a few seconds
+let gath = [];
+for (let i = 0; i < 20; i++) {
+  gath = await G(() => { const g = window.OCS; return g.stage.actors.map((a) => { const id = a.rec.id; return g.sim.doc.chars[id]?.act?.id === 'fest_gather' || (g.sim.recent.get(id) ?? []).includes('fest_gather') || g.sim.choices(id).slice(0, 3).some((c) => c.act.id === 'fest_gather'); }); });
+  if (gath.filter(Boolean).length > gath.length / 2) break;
+  await page.waitForTimeout(500);
+}
 check('the evening gathering is what most of them want to do', gath.filter(Boolean).length > gath.length / 2, JSON.stringify(gath));
 const attended = await G(() => Object.keys(window.OCS.sim.doc.tally.seen).filter((k) => k.startsWith('fest:')));
 check('being there on the day counts as attending', attended.includes('fest:summer'), attended.join(','));
