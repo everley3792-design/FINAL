@@ -17,6 +17,7 @@
  * in the headless 7-day story test.
  */
 import { see } from '../econ/tally';
+import { hashStr } from './personality';
 import {
   addMoodlet, clamp, relKey, remember,
   type CharLife, type Circle, type Identity, type JournalEntry, type LifeDoc, type Plan, type Proposal,
@@ -142,6 +143,47 @@ export function chemistry(a: CharLife, b: CharLife, r?: Rel): Chemistry {
   v = pct(v);
   const label = v > 0.5 ? '天生合拍' : v > 0.2 ? '合得來' : v > -0.15 ? '普通' : v > -0.45 ? '有點卡' : '水火不容';
   return { v, label, notes };
+}
+
+// ------------------------------------------------------------ attraction
+
+/**
+ * Whether x could fall for y at all (0..1). Not everyone is everyone's type: a stable roll per
+ * direction (so a crush can be one-sided), chemistry, and x's own romantic streak. Soulmates and
+ * childhood friends lean in. Romance toward y never climbs past this.
+ */
+export function drawn(doc: LifeDoc, r: Rel, x: string, y: string): number {
+  const cx = doc.chars[x], cy = doc.chars[y];
+  if (!cx || !cy) return 0;
+  const ch = chemistry(cx, cy, r).v;
+  const type = (hashStr(`${relKey(x, y)}>${x}`) >>> 0) / 4294967296;
+  let v = 0.1 + type * 0.6 + Math.max(0, ch) * 0.3 - Math.max(0, -ch) * 0.3 + (cx.pers.dims.romantic - 0.5) * 0.2;
+  if (r.ids?.includes('soulmate')) v += 0.3;
+  if (r.ids?.includes('childhood')) v += 0.1;
+  return clamp(v);
+}
+
+/** Where everyday warmth levels off: easy pairs reach 1, awkward ones settle at cordial. Big moments
+ *  (events, making up) can lift a pair above it for a while; it eases back down a little each day. */
+export function warmCap(r: Rel, ch: number): number {
+  return Math.min(1, 0.64 + Math.max(0, ch) * 0.4 + (ROMANTIC.includes(stateOf(r)) ? 0.15 : 0) + (isFamily(r) ? 0.1 : 0));
+}
+
+/** Who x is falling for most right now (romance ≥ 0.3), if anyone. Partners count first, and a
+ *  feeling that is returned weighs more than one that is not. */
+export function heartOf(doc: LifeDoc, x: string): { id: string; v: number; score: number } | null {
+  let best: { id: string; v: number; score: number } | null = null;
+  for (const [k, r] of Object.entries(doc.rels)) {
+    const [p, q] = k.split('|');
+    if (p !== x && q !== x) continue;
+    const o = p === x ? q : p;
+    const st = stateOf(r);
+    const v = get(r.romance, x) + (st === 'dating' || st === 'engaged' || st === 'married' ? 1 : 0);
+    if (v < 0.3) continue;
+    const score = v + get(r.romance, o) * 0.5;
+    if (!best || score > best.score) best = { id: o, v, score };
+  }
+  return best;
 }
 
 /** Back-compat 0..1 score used by the older sim code. */
@@ -357,16 +399,27 @@ export function grow(ctx: SocialCtx, a: string, b: string, kind: SocialKind) {
   // bonds deepen fast at first, then slowly (the last steps to 1 take weeks, not days)
   r.fam = clamp(r.fam + 0.03 * Math.min(k, 1.3) * (1 - r.fam * 0.85));
   const da = (0.02 + Math.max(0, ch) * 0.05 + Math.min(0, ch) * 0.02) * k;
-  r.aff = pct(r.aff + (da > 0 ? da * (1 - Math.max(0, r.aff) * 0.85) : da));
+  const cap = warmCap(r, ch);
+  r.aff = pct(r.aff + (da > 0 ? da * Math.max(0, Math.min(1 - Math.max(0, r.aff) * 0.85, (cap - r.aff) / cap * 1.6)) : da));
   add(r, 'trust', a, 0.02 * k);
   add(r, 'trust', b, 0.02 * k);
   if (kind === 'care') add(r, 'trust', b, 0.05);
   r.conflict = Math.max(0, (r.conflict ?? 0) - 0.03);
   if (romanceAllowed(ctx, r) && (r.aff > 0.25 || s === 'rival')) {
-    for (const [x, cx] of [[a, ca], [b, cb]] as const) {
-      const base = 0.011 * (0.35 + cx.pers.dims.romantic) * (1 + ch);
+    for (const [x, cx, y] of [[a, ca, b], [b, cb, a]] as const) {
+      const pull = drawn(doc, r, x, y);
+      const now = get(r.romance, x);
+      if (now >= pull) continue; // just not their type (or not more than this)
+      // one heart at a time: someone already falling for another barely notices this one —
+      // unless this one is plainly falling for them back
+      const back = get(r.romance, y);
+      const h = heartOf(doc, x);
+      const settled = h && h.v >= 0.45;
+      const taken = h && h.id !== y && h.score > now + back * 0.5
+        ? (settled ? (back >= 0.45 ? 0.15 : 0.03) : (back >= 0.3 ? 0.5 : 0.15)) : 1;
+      const base = 0.011 * (0.35 + cx.pers.dims.romantic) * (1 + ch) * (0.4 + pull) * (1 + back * 1.2);
       const boost = (kind === 'play' || kind === 'share' || kind === 'date' ? 1.35 : 1) * (ROMANTIC.includes(s) ? 1.25 : 1) * (s === 'rival' ? 0.5 : 1);
-      add(r, 'romance', x, base * boost);
+      add(r, 'romance', x, Math.min(base * boost * taken, pull - now));
     }
   }
   if (r.fight && kind !== 'makeup') r.aff = Math.min(r.aff, 0); // still sore
@@ -705,6 +758,17 @@ export function dailySocial(ctx: SocialCtx, ids: string[]) {
       r.fam = Math.max(0.1, r.fam - 0.01);
       if (r.aff > 0) r.aff = Math.max(0, r.aff - 0.01);
       for (const k of Object.keys(r.romance ?? {})) r.romance![k] = Math.max(0, r.romance![k] - 0.01);
+    }
+    // a glow from a big moment eases back toward where the pair's chemistry keeps them
+    const ca = doc.chars[a], cb = doc.chars[b];
+    if (ca && cb && !r.fight) {
+      const cap = warmCap(r, chemistry(ca, cb, r).v);
+      if (r.aff > cap + 0.02) r.aff = Math.max(cap, r.aff - 0.01);
+    }
+    // a heart that has settled on someone else lets the old flutter fade
+    if (!['dating', 'engaged', 'married'].includes(s)) for (const [x, y] of [[a, b], [b, a]]) {
+      const h = heartOf(doc, x), v = get(r.romance, x);
+      if (h && h.id !== y && h.v >= 0.45 && v > 0 && h.score > v + get(r.romance, y) * 0.5) r.romance![x] = Math.max(0, v - 0.02);
     }
     r.conflict = (r.conflict ?? 0) * 0.85;
     // fights: unresolved for a day → cold war; a long cold war slowly thaws

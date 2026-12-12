@@ -736,3 +736,4 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .journal li.star { border-bottom: none; margin: 4px 0; padding: 10px 8px; border-radius: 12px; background: color-mix(in srgb, var(--mid) 11%, transparent); box-shadow: inset 3px 0 0 var(--mid); }
 .journal li.star p::before { content: none; }
 .journal li.star > div > p:first-of-type { font-weight: 600; }
+.hint.ver { text-align: center; opacity: .55; margin-top: 18px; }

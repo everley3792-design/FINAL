@@ -128,7 +128,8 @@ export function fire(ev: EventDef, ctx: EventCtx, a: string, b?: string) {
   if (cb && f.moodletB) addMoodlet(cb, { ...f.moodletB, text: fill(f.moodletB.text, A, B), src: a }, ctx.now);
   if (b && (f.aff || f.fam)) {
     const r = relOf(ctx.doc, a, b);
-    if (f.aff) r.aff = Math.max(-1, Math.min(1, r.aff + f.aff));
+    // warm moments matter less to a pair that is already close (diminishing, like everyday time together)
+    if (f.aff) r.aff = Math.max(-1, Math.min(1, r.aff + (f.aff > 0 ? f.aff * (1 - Math.max(0, r.aff) * 0.85) : f.aff)));
     if (f.fam) r.fam = clamp(r.fam + f.fam);
     r.last = ctx.now;
   }

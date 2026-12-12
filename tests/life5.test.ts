@@ -46,18 +46,23 @@ function run(seed: number, days: number) {
   place(doc, 'f0', 'piano', 0); place(doc, 'f1', 'hammock', 0); place(doc, 'f2', 'telescope', 0);
   place(doc, 'w1', 'garland', 0); place(doc, 't0', 'teaset', 0); place(doc, 'rug', 'rug_fluffy', 0);
   applyDecoSpots(ROOMS.cottage, st.set);
+  // the journal keeps the last 400 lines; collect everything written over the run
+  const lines: string[] = [];
+  let seen = 0;
   for (let h = 0; h < days * 24; h += 3) {
     fake += 3 * HOUR;
     const gap = (clock.now() - doc.lastTick) / HOUR;
     doc.lastTick = clock.now();
     sim.catchUp(gap, true);
+    for (const e of doc.journal) if (e.t > seen) lines.push(e.text);
+    if (doc.journal.length) seen = doc.journal[doc.journal.length - 1].t;
   }
   spy.mockRestore();
-  return { doc, recs };
+  return { doc, recs, lines };
 }
 
 describe('V3: two months of life with the new content', () => {
-  const { doc } = run(11, 60);
+  const { doc, lines } = run(11, 60);
   const s = stuff(doc);
   const fired = new Set(doc.journal.map((j) => j.ev).filter((e): e is string => !!e));
   const moments = MOMENTS.filter((e) => fired.has(e.id));
@@ -80,7 +85,7 @@ describe('V3: two months of life with the new content', () => {
     const bugs = ITEMS.filter((i) => i.kind === 'bug' && s.dex[i.id]);
     expect(bugs.length).toBeGreaterThanOrEqual(4);
     for (const b of bugs) expect(s.bag[b.id] ?? 0, b.id).toBe(0);
-    expect(doc.journal.some((j) => /看到了.+(放牠走|圖鑑)/.test(j.text))).toBe(true);
+    expect(lines.some((t) => /看到了.+(放牠走|圖鑑)/.test(t))).toBe(true);
   });
 
   it('the kitchen cooks a varied menu', () => {

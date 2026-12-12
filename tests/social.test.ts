@@ -3,7 +3,7 @@ import { derivePersonality } from '../src/sim/personality';
 import { newCharLife, newLifeDoc, type JournalEntry, type LifeDoc } from '../src/sim/life';
 import {
   chemistry, dailySocial, evaluate, fight, grow, invite, keepPlan, makeUp, relLabel, relOf, resolveRel,
-  romanceAllowed, setIdentity, stateOf, chatBeat, witnessJealousy, avoids, type SocialCtx,
+  romanceAllowed, setIdentity, stateOf, chatBeat, witnessJealousy, avoids, drawn, heartOf, warmCap, type SocialCtx,
 } from '../src/sim/social';
 
 const DAY = 86_400_000;
@@ -177,5 +177,78 @@ describe('jealousy and keeping apart', () => {
     expect(avoids(doc, 'a', 'b')).toBe(false);
     relOf(doc, 'a', 'b').fight!.cold = true;
     expect(avoids(doc, 'a', 'b')).toBe(true);
+  });
+});
+
+describe('attraction (5.0)', () => {
+  const ids = ['ann', 'ben', 'cat', 'dot', 'eli', 'fay'];
+  const many = () => world(Object.fromEntries(ids.map((id) => [id, ['sunny']])));
+
+  it('is stable, per direction, and not everyone is everyone\'s type', () => {
+    const { doc } = many();
+    const vals: number[] = [];
+    let oneSided = 0;
+    for (const a of ids) for (const b of ids) if (a < b) {
+      const r = relOf(doc, a, b);
+      const ab = drawn(doc, r, a, b), ba = drawn(doc, r, b, a);
+      expect(drawn(doc, r, a, b)).toBe(ab);
+      for (const v of [ab, ba]) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1); vals.push(v); }
+      if ((ab >= 0.45) !== (ba >= 0.45)) oneSided++;
+    }
+    expect(vals.some((v) => v < 0.45)).toBe(true);
+    expect(vals.some((v) => v >= 0.45)).toBe(true);
+    expect(oneSided).toBeGreaterThan(0);
+  });
+
+  it('soulmates lean in', () => {
+    const { doc } = many();
+    const r = relOf(doc, 'ann', 'ben');
+    const before = drawn(doc, r, 'ann', 'ben');
+    setIdentity(doc, 'ann', 'ben', ['soulmate']);
+    expect(drawn(doc, r, 'ann', 'ben')).toBeGreaterThan(before);
+  });
+
+  it('romance never passes how drawn someone is, and each heart settles on one person', () => {
+    const { doc, ctx } = many();
+    for (let day = 0; day < 40; day++) {
+      // a busy island: every pair spends time together twice a day
+      for (let k = 0; k < 2; k++) for (const a of ids) for (const b of ids) if (a < b) grow(ctx, a, b, k % 2 ? 'chat' : 'play');
+      ctx.now += DAY;
+      dailySocial(ctx, ids);
+    }
+    for (const a of ids) for (const b of ids) if (a < b) {
+      const r = relOf(doc, a, b);
+      expect(r.romance?.[a] ?? 0).toBeLessThanOrEqual(drawn(doc, r, a, b) + 1e-9);
+      expect(r.romance?.[b] ?? 0).toBeLessThanOrEqual(drawn(doc, r, b, a) + 1e-9);
+    }
+    // hearts settle: nobody carries a torch for three people, and being torn between two is the
+    // exception (both have to be falling for them back)
+    let torn = 0;
+    for (const x of ids) {
+      const strong = ids.filter((y) => y !== x && (relOf(doc, x, y).romance?.[x] ?? 0) >= 0.45);
+      expect(strong.length).toBeLessThanOrEqual(2);
+      if (strong.length === 2) { torn++; for (const y of strong) expect(relOf(doc, x, y).romance?.[y] ?? 0).toBeGreaterThanOrEqual(0.3); }
+      // (the heart may already be turning toward someone who likes them back)
+      if (strong.length) expect(heartOf(doc, x)).not.toBeNull();
+    }
+    expect(torn).toBeLessThanOrEqual(1);
+    // a month of everyone together no longer makes every pair a crush
+    const crushes = ids.flatMap((a) => ids.filter((b) => a < b).map((b) => stateOf(relOf(doc, a, b)))).filter((s) => s === 'crush').length;
+    expect(crushes).toBeLessThan(15);
+  });
+
+  it('warmth levels off by chemistry and a big moment eases back', () => {
+    const { doc, ctx } = world({ a: ['hothead', 'showoff'], b: ['hothead', 'bossy'] });
+    ctx.romance = false;
+    const r = relOf(doc, 'a', 'b');
+    for (let i = 0; i < 400; i++) { grow(ctx, 'a', 'b', 'chat'); ctx.now += 3_600_000; }
+    const cap = warmCap(r, chemistry(doc.chars.a, doc.chars.b, r).v);
+    expect(cap).toBeLessThan(1);
+    expect(r.aff).toBeLessThanOrEqual(cap + 1e-9);
+    expect(r.aff).toBeGreaterThan(cap - 0.1);
+    r.aff = Math.min(1, cap + 0.2);
+    for (let d = 0; d < 30; d++) { ctx.now += DAY; r.last = ctx.now; dailySocial(ctx, ['a', 'b']); }
+    expect(r.aff).toBeLessThan(cap + 0.05);
+    expect(r.aff).toBeGreaterThanOrEqual(cap);
   });
 });

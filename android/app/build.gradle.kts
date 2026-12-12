@@ -11,8 +11,8 @@ android {
         applicationId = "app.ocshimeji"
         minSdk = 26 // TYPE_APPLICATION_OVERLAY
         targetSdk = 36
-        versionCode = 10
-        versionName = "4.0.0"
+        versionCode = 11
+        versionName = "5.0.0"
     }
 
     buildTypes {

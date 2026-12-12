@@ -287,6 +287,7 @@ function SettingsPanel({ st, onEditHome }: { st: Settings; onEditHome: () => voi
         <button class="btn ghost" onClick={() => game.guideReplay()}>重播新手引導</button>
       </div>
       <BackupField />
+      <p class="hint ver">OC Shimeji {__APP_VERSION__}</p>
     </div>
   );
 }
