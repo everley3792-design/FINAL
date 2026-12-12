@@ -15,7 +15,7 @@ import { stateOf } from '../sim/social';
 import { LOC_IDS } from '../world/locations';
 import { life, seeded, transact, type TxResult } from './econ';
 import { CRAFTS, GOODS } from './goods';
-import { homeScore } from '../world/decor';
+import { decoOf, homeScore } from '../world/decor';
 import { festivalOn, festYear, FESTS } from './festivals';
 import { bestSkill } from './skills';
 import { seenCount, tally, track, weekOf } from './tally';
@@ -101,6 +101,13 @@ export const ACHIEVEMENTS: QuestDef[] = [
   A('luna', '🦋', '月下的訪客', '看見月光天蠶蛾', '$has:luna_moth', 1, 300),
   A('meteor', '☄️', '天外來客', '撿到一塊隕石', '$has:meteorite', 1, 400),
   A('home6', '🏡', '夢想小屋', '小屋的舒適＋美觀合計 6 顆星', '$home', 6, 400),
+  A('make1', '🎨', '第一件作品', '有人自己完成了一幅畫、一首歌或一首詩', 'make', 1, 120),
+  A('make30', '🖼️', '小小美術館', '大家累計完成 30 件作品', 'make', 30, 350),
+  A('master', '🏆', '傑作', '完成一件五顆星的作品', 'masterpiece', 1, 300),
+  A('songs5', '🎼', '島上的作曲家', '寫出 5 首曲子', 'make:song', 5, 200),
+  A('poems5', '📜', '一本小詩集', '寫出 5 首詩', 'make:poem', 5, 200),
+  A('gallery', '🖼️', '家庭畫廊', '牆上同時掛著兩幅家裡畫的畫', '$gallery', 2, 250),
+  A('show3', '📚', '小鎮作品展', '三件作品在圖書館的作品牆展出過', 'show', 3, 200),
   A('cook20', '👩‍🍳', '家常菜', '總共做 20 道料理', 'cook', 20, 200),
   A('dishes', '📒', '食譜全開', '每一種料理都做過', '$dishes', RECIPES.length, 500),
   A('harvest50', '🌾', '老農夫', '總共收成 50 個作物', 'harvest', 50, 250),
@@ -189,6 +196,7 @@ export function measure(save: SaveDoc, def: QuestDef, day: number): number {
     if (m === '$dishes') return RECIPES.filter((r) => st.dex[r.id]).length;
     if (m === '$bugs') return ITEMS.filter((i) => i.kind === 'bug' && st.dex[i.id]).length;
     if (m === '$home') { const h = homeScore(l); return h.comfortLv + h.beautyLv; }
+    if (m === '$gallery') return Object.values(decoOf(l).set).filter((id) => id?.startsWith('art:')).length;
     if (m === '$places') return LOC_IDS.filter((p) => tally(l).seen['place:' + p]).length;
     if (m === '$friends') return Object.values(l.rels).filter((r) => ['friend', 'close', 'crush', 'dating', 'engaged', 'married'].includes(stateOf(r))).length;
     if (m.startsWith('$seen:')) return tally(l).seen[m.slice(6)] ? 1 : 0;

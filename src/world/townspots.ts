@@ -26,6 +26,9 @@ export interface PropAt {
 
 export interface TownSpot { id: string; name: string; use: { x: number; y: number; face: 1 | -1; elev?: number }[] }
 
+/** where the library's wall of the islanders' works stands (the scene draws the lent works over it) */
+export const SHOW_AT = { x: 1040, y: 1150, w: 220 } as const;
+
 type U = { x: number; y: number; face: 1 | -1; elev?: number };
 const u = (x: number, y: number, face: 1 | -1, elev?: number): U => (elev ? { x, y, face, elev } : { x, y, face });
 
@@ -164,6 +167,7 @@ export const TOWN: Record<LocId, { props: PropAt[]; spots: TownSpot[] }> = {
       { k: 'kids', x: 1120, y: 1660, w: 280, flat: true },
       { k: 'checkout', x: 300, y: 1560, w: 260, block: [110, 18] },
       { k: 'nook', x: 1390, y: 1560, w: 200, block: [80, 14] },
+      { k: 'showboard', x: SHOW_AT.x, y: SHOW_AT.y, w: SHOW_AT.w, block: [70, 10] },
     ],
     spots: [
       { id: 'library.shelves', name: '書架', use: [u(440, 1200, 1), u(780, 1200, -1)] },
@@ -174,6 +178,7 @@ export const TOWN: Record<LocId, { props: PropAt[]; spots: TownSpot[] }> = {
       { id: 'library.checkout', name: '借書櫃台', use: [u(430, 1575, -1)] },
       { id: 'library.maps', name: '舊地圖櫃', use: [u(1290, 1225, 1)] },
       { id: 'library.nook', name: '窗邊小窩', use: [u(1370, 1590, -1, 16)] },
+      { id: 'library.show', name: '作品牆', use: [u(SHOW_AT.x - 40, SHOW_AT.y + 70, 1), u(SHOW_AT.x + 50, SHOW_AT.y + 75, -1)] },
     ],
   },
 };

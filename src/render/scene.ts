@@ -27,7 +27,7 @@ import { SPOT, type SpotId } from '../world/spots';
 import { Text } from 'pixi.js';
 import { BACKDROP, PROP, roomSvg } from './locart';
 import { LINKS, LOC, type LocId } from '../world/locations';
-import { TOWN } from '../world/townspots';
+import { SHOW_AT, TOWN } from '../world/townspots';
 
 export type Anim = (t: number, night: number) => void;
 export interface SceneItem extends Container { anim?: Anim }
@@ -782,6 +782,14 @@ export async function buildTown(id: LocId, px: number): Promise<Town> {
     items.push(...await Promise.all(LINKS.filter((l) => l.from === id && LOC.get(l.to)!.outdoor).map((l) => signpost(l, id, px))));
   }
   return { far, ground, items };
+}
+
+/** The works lent to the library, drawn over its board (same frame as the `showboard` prop). */
+export async function showItem(svg: string, px: number): Promise<SceneItem> {
+  const it = await svgObject(svg, SHOW_AT.x, SHOW_AT.y, SHOW_AT.w * persp(SHOW_AT.y, 'library'), px);
+  it.zIndex = SHOW_AT.y + 0.5;
+  it.label = 'show';
+  return it;
 }
 
 // ---------------------------------------------------------------- furniture state (P8)

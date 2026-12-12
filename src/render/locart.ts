@@ -107,7 +107,7 @@ export type PropKind =
   | 'pier' | 'rocks' | 'parasol' | 'sandpile' | 'shells' | 'tower' | 'driftwood' | 'wave'
   | 'bigtree' | 'stream' | 'mushrooms' | 'log' | 'berries' | 'clearing' | 'acorns' | 'fern'
   | 'counter' | 'ctable' | 'piano' | 'gameshelf' | 'pastry' | 'windowseat' | 'plantpot'
-  | 'shelfwall' | 'rtable' | 'desk' | 'globe' | 'kids' | 'checkout' | 'maps' | 'nook';
+  | 'shelfwall' | 'rtable' | 'desk' | 'globe' | 'kids' | 'checkout' | 'maps' | 'nook' | 'showboard';
 
 /** [svg, default world width] — anchored bottom-centre at the prop's (x, y). */
 export const PROP: Record<PropKind, string> = {
@@ -189,6 +189,10 @@ ${[[40, 40, '#F4A6B5'], [80, 40, '#F7E7C4'], [120, 40, '#8A5A3C'], [160, 40, '#F
 <rect x="110" y="100" width="40" height="8" fill="#F7EEDC" transform="rotate(-10 130 104)"/><rect x="140" y="110" width="34" height="8" fill="#B7A6F2"/><path d="M200 52l10-20l10 20l20 2l-16 12l6 20l-20-12l-20 12l6-20l-16-12Z" fill="#FFE07A"/></svg>`,
   checkout: `<svg viewBox="0 0 260 170">${SH(130, 166, 120, 7)}<rect x="10" y="60" width="240" height="106" rx="8" fill="#7A5A3F"/><rect x="0" y="50" width="260" height="18" rx="6" fill="#9C7552"/><rect x="40" y="22" width="50" height="28" rx="4" fill="#5E6A72"/><rect x="46" y="28" width="38" height="14" fill="#BFE0E6"/><path d="M160 50V30" stroke="#C49A6C" stroke-width="3"/><circle cx="160" cy="26" r="8" fill="#F2C14E"/><rect x="190" y="34" width="40" height="16" fill="#C0504F"/><rect x="194" y="22" width="34" height="12" fill="#5B8DD9"/></svg>`,
   maps: `<svg viewBox="0 0 220 200">${SH(110, 196, 100, 6)}<rect x="10" y="40" width="200" height="156" rx="8" fill="#8A6648"/>${[0, 1, 2, 3].map((r) => `<rect x="20" y="${52 + r * 36}" width="180" height="28" rx="3" fill="#9C7552"/><rect x="96" y="${62 + r * 36}" width="28" height="7" rx="3" fill="#F2D38A"/>`).join('')}<path d="M20 40L40 4H180L200 40Z" fill="#E9D7B6"/><path d="M60 14L100 30L140 10L170 28" stroke="#C0504F" stroke-width="3" fill="none" stroke-dasharray="6 5"/><path d="M164 20l12 12M176 20l-12 12" stroke="#C0504F" stroke-width="3"/></svg>`,
+  // the islanders' wall (V4): an empty cork board; the works lent to the library are drawn over it (workart.showOverlay)
+  showboard: `<svg viewBox="0 0 240 300">${SH(120, 296, 104, 6)}<rect x="34" y="150" width="10" height="146" rx="3" fill="#7A5A3F"/><rect x="196" y="150" width="10" height="146" rx="3" fill="#7A5A3F"/><rect x="28" y="230" width="184" height="8" rx="3" fill="#7A5A3F"/>
+<rect x="6" y="24" width="228" height="150" rx="10" fill="#8A6648"/><rect x="14" y="34" width="212" height="132" rx="6" fill="#D9B48C"/>${Array.from({ length: 46 }, (_, i) => `<circle cx="${20 + ((i * 47) % 200)}" cy="${40 + ((i * 29) % 120)}" r="${1.2 + (i % 3) * 0.6}" fill="#B98F66" opacity=".55"/>`).join('')}
+<rect x="62" y="6" width="116" height="32" rx="8" fill="#F7EEDC"/><rect x="62" y="6" width="116" height="32" rx="8" fill="none" stroke="#C49A6C" stroke-width="2"/><text x="120" y="28" font-size="17" text-anchor="middle" fill="#5E4434" font-family="sans-serif" font-weight="700">島民作品</text></svg>`,
   nook: `<svg viewBox="0 0 200 150">${SH(100, 146, 90, 6)}<path d="M20 146V70Q20 40 50 40H150Q180 40 180 70V146Z" fill="#B08CC4"/><path d="M34 146V80Q34 58 56 58H144Q166 58 166 80V146Z" fill="#C9A9D9"/><ellipse cx="80" cy="96" rx="26" ry="16" fill="#F7DFE6"/><ellipse cx="124" cy="100" rx="24" ry="14" fill="#FFF1DC"/></svg>`,
 };
 

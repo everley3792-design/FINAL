@@ -19,7 +19,7 @@
 import type { Season, Weather } from '../core/clock';
 import type { Place } from '../world/locations';
 
-export type Sfx = 'tap' | 'pop' | 'coin' | 'spend' | 'gift' | 'claim' | 'warn' | 'shutter' | 'chime' | 'boom' | 'love';
+export type Sfx = 'tap' | 'pop' | 'coin' | 'spend' | 'gift' | 'claim' | 'warn' | 'shutter' | 'chime' | 'boom' | 'love' | 'melody';
 export interface Volumes { master: number; sfx: number; amb: number }
 export const DEFAULT_VOLUMES: Volumes = { master: 0.8, sfx: 0.8, amb: 0.6 };
 
@@ -363,6 +363,32 @@ export class Sound {
         for (let i = 0; i < 6; i++) this.hiss(b, t + 0.45 + Math.random() * 0.7, 0.05 * k, 0.05, 'highpass', 4000, 0.6, 0.002, pan + (Math.random() - 0.5) * 0.4);
         break;
     }
+  }
+
+  /**
+   * V4: a character's own tune on a little music-box voice. `notes` are
+   * [semitones above the root or null for a rest, beats]; `root` is a MIDI
+   * note. Returns how long it lasts in seconds (also when nothing can play).
+   */
+  melody(notes: [number | null, number][], root: number, bpm: number, opt: { gain?: number; pan?: number } = {}): number {
+    this.played.push('melody');
+    if (this.played.length > 40) this.played.splice(0, this.played.length - 40);
+    const beat = 60 / Math.max(50, Math.min(160, bpm || 90));
+    const len = notes.reduce((s, [, b]) => s + b * beat, 0);
+    const c = this.ctx;
+    if (!c || c.state !== 'running' || this.vol.sfx <= 0) return len;
+    const k = opt.gain ?? 1, pan = opt.pan ?? 0;
+    let t = c.currentTime + 0.05;
+    for (const [semi, b] of notes) {
+      const d = b * beat;
+      if (semi !== null) {
+        const f = 440 * Math.pow(2, (root + 12 + semi - 69) / 12);
+        this.tone(this.sfxBus, f, t, 0.075 * k, Math.max(0.3, d * 1.5), 'triangle', undefined, 0.004, pan);
+        this.tone(this.sfxBus, f * 3.01, t, 0.012 * k, Math.max(0.12, d * 0.5), 'sine', undefined, 0.002, pan);
+      }
+      t += d;
+    }
+    return len;
   }
 
   dispose() {

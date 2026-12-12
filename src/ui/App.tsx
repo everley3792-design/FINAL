@@ -7,6 +7,7 @@ import type { Settings } from '../core/save';
 import { DailyPanel } from './Daily';
 import { PieMenu } from './PieMenu';
 import { CamBar } from './CamBar';
+import { MailPanel } from './Mail';
 import { DecorDock } from './Decor';
 import { Guide } from './Guide';
 import { Onboarding } from './onboard/Onboarding';
@@ -19,7 +20,7 @@ import { PalsPanel, StatusPanel, swatch } from './Pals';
 import { native } from '../bridge/native';
 
 type Tab = 'home' | 'pals' | 'world' | 'create' | 'daily';
-type Panel = null | 'clock' | 'settings' | 'pals' | 'world' | 'create' | 'daily';
+type Panel = null | 'clock' | 'settings' | 'pals' | 'world' | 'create' | 'daily' | 'mail';
 
 const WEATHER: [Weather | 'auto', string][] = [['auto', '自動'], ['clear', '晴'], ['cloudy', '陰'], ['rain', '雨'], ['storm', '雷雨'], ['snow', '雪'], ['wind', '大風'], ['fog', '霧']];
 const SEASON: [Season | 'auto', string][] = [['auto', '依日期'], ['spring', '春'], ['summer', '夏'], ['autumn', '秋'], ['winter', '冬']];
@@ -105,6 +106,12 @@ export function App() {
         <span class="ph">{cv.paused ? '暫停' : cv.speed !== 1 ? `${cv.speed}×` : cv.phase}</span>
       </button>
 
+      {/* under the clock: the mailbox */}
+      <button class="chip mail-chip" onClick={() => setPanel('mail')} aria-label={game.mailUnread.value ? `信箱：${game.mailUnread.value} 封新信` : '信箱'}>
+        <span aria-hidden="true">📮</span>
+        {game.mailUnread.value > 0 && <em class="badge">{game.mailUnread.value}</em>}
+      </button>
+
       {away && !migrated && (
         <div class="toast-card" role="status" onClick={() => (game.away.value = null)}>{away}</div>
       )}
@@ -131,6 +138,9 @@ export function App() {
       <FurnMenu />
       <Sheet open={!!statusId} title="夥伴狀態" onClose={() => (game.statusOf.value = null)}>
         {statusId && <StatusPanel id={statusId} />}
+      </Sheet>
+      <Sheet open={panel === 'mail'} title="信箱" onClose={() => setPanel(null)}>
+        <MailPanel />
       </Sheet>
       <Sheet open={panel === 'clock'} title="時間・天氣・季節" onClose={() => setPanel(null)}>
         <ClockPanel />

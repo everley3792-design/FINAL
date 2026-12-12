@@ -107,7 +107,8 @@ export function DecorDock({ onClose, onShop }: { onClose: () => void; onShop: ()
   const sc = homeScore(doc);
   const kind = kindOfSlot(slot);
   const cur = st.set[slot] ? DECO_BY.get(st.set[slot]!) : undefined;
-  const mine = DECO.filter((d) => d.kind === kind && st.own.includes(d.id));
+  // the household's own paintings hang beside what was bought
+  const mine = [...DECO.filter((d) => d.kind === kind && st.own.includes(d.id)), ...st.own.filter((id) => id.startsWith('art:')).map((id) => DECO_BY.get(id)).filter((d): d is DecoDef => !!d && d.kind === kind)];
   const pals = housemates();
   const toast = game.toast.value;
 
@@ -212,7 +213,7 @@ export function FurnShop() {
   const sc = homeScore(game.sim.doc);
   return (
     <div class="shop-body furn-shop">
-      <p class="hint">🪙 {coins} 金幣・收藏 {st.own.length}/{DECO.length} 件・家裡 舒適 {'★'.repeat(sc.comfortLv) || '－'} 美觀 {'★'.repeat(sc.beautyLv) || '－'}。買了會自動擺進空位，在屋內按「佈置」可以換位置。</p>
+      <p class="hint">🪙 {coins} 金幣・收藏 {st.own.filter((id) => !id.startsWith('art:')).length}/{DECO.length} 件・家裡 舒適 {'★'.repeat(sc.comfortLv) || '－'} 美觀 {'★'.repeat(sc.beautyLv) || '－'}。買了會自動擺進空位，在屋內按「佈置」可以換位置。</p>
       <div class="d-tabs" role="tablist">
         {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={g === k} class={`chip-btn ${g === k ? 'on' : ''}`} onClick={() => setG(k)}>{l}</button>)}
       </div>

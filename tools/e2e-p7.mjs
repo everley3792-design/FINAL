@@ -75,7 +75,7 @@ check('名場面 filter keeps the marked line', (await page.locator('.timeline .
 await page.screenshot({ path: path.join(out, 'p7-timeline.png') });
 
 // 自訂事件: one-line mode
-await page.locator('.daily-seg button', { hasText: '自訂事件' }).click();
+await page.locator('.daily-seg button', { hasText: '自訂' }).click();
 await page.waitForTimeout(300);
 await page.locator('.ev-text').fill('在窗邊數雨滴，數到一半睡著了');
 await page.locator('.ev-sfx').fill('滴答');

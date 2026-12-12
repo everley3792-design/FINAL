@@ -103,6 +103,10 @@ export const ACTIONS: ActionDef[] = [
   { id: 'bugs', label: '看蟲蟲', at: 'flowerbed', body: 'busy', secs: [12, 20], gain: { curiosity: 0.32, fun: 0.12, solitude: 0.08 }, tags: ['nature', 'animals', 'collect'],
     when: (w) => w.season !== 'winter' && w.weather !== 'storm' && w.weather !== 'snow' && (!w.night || w.season === 'autumn'),
     emotes: ['🐞', '🦋', '🔍'], narr: ['{a}趴在花圃邊，看一隻瓢蟲從葉子這頭爬到那頭。', '{a}屏住呼吸，等蝴蝶停在指尖上——差一點點。', '{a}在小本子上畫了一隻蟲，畫完就放牠走了。'], sfx: ['窸窣', '嗡——'] },
+  { id: 'sketch', label: '寫生', at: 'picnic', body: 'busy', secs: [16, 26], gain: { fun: 0.2, curiosity: 0.18, solitude: 0.12 }, tags: ['art', 'create', 'nature', 'solo'],
+    // good light only: mid-morning to late afternoon, dry
+    when: (w) => dry(w) && w.hour >= 9 && w.hour < 17,
+    emotes: ['✏️', '🎨', '🖍️'], narr: ['{a}抱著素描本坐在草地上，畫遠處的海和雲。', '{a}拿蠟筆把花圃整片塗滿，顏色比真的還鮮豔。', '{a}對著一棵樹畫了又擦，擦了又畫。'], sfx: ['沙沙', '唰唰'] },
   { id: 'pond', label: '池塘玩水', at: 'pond', body: 'busy', secs: [10, 18], gain: { fun: 0.4, hygiene: -0.15 }, tags: ['play', 'nature'], when: (w) => dry(w) && day(w) && w.season !== 'winter',
     emotes: ['💦', '🐟', '😆'], narr: ['{a}在池塘邊潑水，弄得全身濕答答。', '{a}看到小魚游過，伸手想抓。'], sfx: ['噗通', '啪嗒啪嗒'] },
   { id: 'watch_pond', label: '看魚', at: 'pond', body: 'sit', secs: [14, 24], gain: { comfort: 0.2, fun: 0.15, solitude: 0.15 }, tags: ['gaze', 'solo', 'nature'],

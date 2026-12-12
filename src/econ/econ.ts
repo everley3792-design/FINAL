@@ -13,6 +13,7 @@ import { gain, ITEM, RECIPES, stuff } from '../sim/items';
 import { CRAFTS, GOOD, GOODS, type GoodDef } from './goods';
 import { track } from './tally';
 import { DECO_BY, decoOf, owned } from '../world/decor';
+import { workValue, worksOf } from '../sim/works';
 
 export type TxFail = 'duplicate' | 'insufficient' | 'missing' | 'invalid' | 'not_ready' | 'owned' | 'unavailable';
 export type TxResult = { ok: true } | { ok: false; reason: TxFail; msg: string };
@@ -127,6 +128,20 @@ export function sell(save: SaveDoc, id: string, n: number, day: number, now: num
   if (!Number.isInteger(n) || n < 1) return fail('invalid', '數量不正確');
   const lf = life(save);
   return transact(save, `sell:${now}:${id}:${save.ledger.log.length}`, `賣出${nameOf(id)}`, { coins: v * n, items: { [id]: -n }, also: () => track(lf, day, 'sell', n) }, now, day);
+}
+
+// ---------------------------------------------------------------- creations (V4)
+
+/** Sell a painting, song or poem at the workshop stall (once: the receipt is the work itself). Hung and favourite works stay home. */
+export function sellWork(save: SaveDoc, workId: string, day: number, now: number): TxResult {
+  const lf = life(save);
+  const st = worksOf(lf);
+  const w = st.list.find((x) => x.id === workId);
+  if (!w) return fail('invalid', '找不到這件作品');
+  if (w.hung) return fail('unavailable', '掛在家裡的畫不賣');
+  if (w.fav) return fail('unavailable', '收藏起來的作品不賣（先取消收藏）');
+  if (w.lib) return fail('unavailable', '在圖書館展出的作品不賣（先帶回家）');
+  return transact(save, `work:${w.id}:${w.t}`, `賣出〈${w.title}〉`, { coins: workValue(w), also: () => { st.list.splice(st.list.indexOf(w), 1); track(lf, day, 'sellwork'); } }, now, day);
 }
 
 // ---------------------------------------------------------------- decoration (V2)

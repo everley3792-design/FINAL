@@ -27,7 +27,7 @@ import { Critters } from './critters';
 import type { FestDef } from '../econ/festivals';
 import { FURN_KEYS, furn, type FurnKey } from '../world/furniture';
 import type { LifeDoc } from '../sim/life';
-import { buildHouse, buildInterior, buildOutdoor, buildTown, DEFAULT_HOME, houseGeometry, houseScale, type HouseView, type Interior, type Outdoor, type SceneItem, type Town } from './scene';
+import { buildHouse, buildInterior, buildOutdoor, buildTown, showItem, DEFAULT_HOME, houseGeometry, houseScale, type HouseView, type Interior, type Outdoor, type SceneItem, type Town } from './scene';
 import { arrival, isOutdoor, LOC, LOCS, PLACES, type LocId } from '../world/locations';
 import { type HomeState } from '../world/houses';
 import type { SlotId } from '../world/decor';
@@ -376,7 +376,24 @@ export class Stage {
       pl.root.addChildAt(t.ground, 1);
       pl.items = t.items;
       for (const it of t.items) pl.world.addChild(it);
+      if (place === 'library') void this.refreshShow();
     }));
+  }
+
+  /** V4: what the islanders lent to the library (an SVG over its board); the game sets it */
+  showSvg?: () => string;
+  private showSeq = 0;
+  /** Redraw the library's board (after lending or taking back a work); a no-op until the library has been looked at. */
+  async refreshShow() {
+    const pl = this.planes?.library;
+    if (!pl?.town || !this.showSvg) return;
+    const seq = ++this.showSeq;
+    const it = await showItem(this.showSvg(), this.px);
+    if (seq !== this.showSeq) { it.destroy({ children: true }); return; }
+    const old = pl.items.find((x) => x.label === 'show');
+    if (old) { pl.items.splice(pl.items.indexOf(old), 1); old.destroy({ children: true }); }
+    pl.items.push(it);
+    pl.world.addChild(it);
   }
   private ready(place: Place) { return place === 'out' || place === 'home' || !!this.planes[place].town; }
 

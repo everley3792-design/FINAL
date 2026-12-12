@@ -194,6 +194,10 @@ export interface LifeDoc {
   furn?: Record<import('../world/furniture').FurnKey, import('../world/furniture').FurnState>;
   /** V2: decoration — owned pieces, what stands in each slot */
   deco?: import('../world/decor').DecoState;
+  /** V4: paintings, songs and poems the characters made */
+  works?: import('./works').WorksState;
+  /** V4: the mailbox */
+  mail?: import('./mail').MailState;
 }
 
 export const newLifeDoc = (now: number): LifeDoc => ({ lastTick: now, chars: {}, rels: {}, journal: [], proposals: [] });

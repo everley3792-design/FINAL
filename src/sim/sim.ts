@@ -32,6 +32,8 @@ import { CRAFTS, GOOD } from '../econ/goods';
 import { pickWish, WISH_DAYS } from '../econ/gifts';
 import { festivalOn, gathering } from '../econ/festivals';
 import { see, track } from '../econ/tally';
+import { makeWork, MAKES, onShow, SHOW_MAX, workLine, type Work } from './works';
+import { awayLetter, mailDaily, type Letter, type MailCtx } from './mail';
 import { gainMul, learn, lv, SKILL, xpOf } from '../econ/skills';
 import { JOB } from '../econ/jobs';
 import { experience, explain, fillGoal, GOAL, goalProgress, mindDaily, mindOf, mutter, replanIfRewound, type GoalCtx, type GoalDef } from './mind';
@@ -68,6 +70,10 @@ export class Sim {
   private agedAt = 0;
   /** furniture state changed (stage redraws it) */
   onFurn?: () => void;
+  /** V4: someone finished a painting, a song or a poem (the game plays a fresh song if it is on screen) */
+  onCreate?: (w: Work) => void;
+  /** V4: letters just arrived in the mailbox */
+  onMail?: (ls: Letter[]) => void;
   /** every event the island knows (built-in + the player's own) */
   events = new EventBook();
   /** an event just happened live (UI may react) */
@@ -839,6 +845,18 @@ export class Sim {
       }
     }
     dailySocial(this.social(), this.records().map((r) => r.id).filter((id) => this.doc.chars[id]));
+    // V4: the morning post
+    const letters = mailDaily(this.mailCtx());
+    if (letters.length) this.onMail?.(letters);
+  }
+
+  mailCtx(): MailCtx {
+    const date = this.clock.date();
+    const ft = festivalOn(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1));
+    return {
+      doc: this.doc, today: this.clock.dayIndex(), now: this.clock.now(), date, season: this.clock.season(), records: this.records(), name: (x) => this.name(x),
+      festTomorrow: ft ? { id: ft.id, name: ft.name, icon: ft.icon, desc: ft.desc } : null,
+    };
   }
 
   /**
@@ -949,6 +967,7 @@ export class Sim {
     this.doc.lastTick = end;
     for (const g of ags) if (g.life) for (const n of NEEDS) g.life.needs[n] = Math.max(0.3, g.life.needs[n]);
     if (!quiet && hours >= 1) this.awaySummary = lines.length ? `你離開了 ${Math.round(hours)} 小時，大家過得很好：${lines[0]}` : `你離開了 ${Math.round(hours)} 小時，大家都過得很平靜。`;
+    if (!quiet && hours >= 8) { const l = awayLetter(this.doc, this.mailCtx(), hours, lines); if (l) this.onMail?.([l]); }
     if (this.clock.dayIndex() > (Object.values(this.doc.chars)[0]?.lastDay ?? 0)) this.daily();
   }
 
@@ -1048,6 +1067,49 @@ export class Sim {
       c.needs.hunger = clamp(c.needs.hunger + r.hunger * 0.5);
       addMoodlet(c, { id: 'dish', text: r.mood, emo: 'happy', v: 0.08 + ITEM.get(r.id)!.rare * 0.04, hours: 4 }, now);
       return { text: `${name}把${ITEM.get(r.id)!.name}吃得一乾二淨。`, icon: ITEM.get(r.id)!.icon };
+    }
+    if (def.id === 'lb_show') {
+      // the library's wall: whatever the island lent it (its own stream, so story seeds stay put)
+      const shown = onShow(this.doc).slice(0, SHOW_MAX);
+      const h = hash01(hashStr(`${id}|show|${now}`));
+      if (!shown.length) return h < 0.35 ? { text: `${name}在空空的作品牆前站了一下，想著家裡有什麼可以拿來掛。`, icon: '📌' } : null;
+      const wk = shown[Math.floor(h * shown.length)];
+      const by = this.name(wk.by), what = wk.kind === 'paint' ? '畫' : wk.kind === 'song' ? '曲子' : '詩';
+      const first = see(this.doc, `saw:${id}:${wk.id}`, now);
+      if (wk.by === id) {
+        addMoodlet(c, { id: 'shown', text: `自己的〈${wk.title}〉掛在圖書館`, emo: 'happy', v: 0.1, hours: 10 }, now);
+        if (first) remember(c, { t: now, kind: 'make', text: `在圖書館看到自己的〈${wk.title}〉掛在牆上`, with: [], emo: 'happy', importance: 0.3 });
+        return { text: `${name}在圖書館的作品牆前看到自己的〈${wk.title}〉，假裝不經意地多站了一會兒。`, icon: '🖼️', star: first };
+      }
+      if (wk.with === id) {
+        addMoodlet(c, { id: 'muse', text: `圖書館掛著${by}寫我的${what}`, emo: 'happy', v: 0.12, hours: 12 }, now);
+        if (first) remember(c, { t: now, kind: 'muse', text: `在圖書館發現${by}的〈${wk.title}〉寫的是我`, with: [wk.by], emo: 'happy', importance: 0.35 });
+        return { text: `${name}在作品牆上發現${by}的〈${wk.title}〉寫的是自己，臉一下子紅了。`, icon: '🖼️', star: first };
+      }
+      if (!first && h > 0.5) return null;
+      return { text: `${name}在圖書館的作品牆前看${by}的${what}〈${wk.title}〉，看了好久。`, icon: '🖼️' };
+    }
+    const mk = MAKES[def.id];
+    if (mk) {
+      // creations run on their own stream so story seeds stay put
+      if (hash01(hashStr(`${id}|make|${def.id}|${now}`)) >= mk.chance) return null;
+      const wk = makeWork({ doc: this.doc, by: id, c, now, place: placeOf(def) ?? 'out', season: w.season, weather: w.weather, hour: w.hour, name: (o) => this.name(o) }, mk.kind);
+      track(this.doc, day, 'make');
+      track(this.doc, day, 'make:' + mk.kind);
+      if (wk.q >= 5) track(this.doc, day, 'masterpiece');
+      const first = see(this.doc, `make:${id}`, now);
+      remember(c, { t: now, kind: 'make', text: `完成了〈${wk.title}〉`, with: wk.with ? [wk.with] : [], emo: wk.q >= 4 ? 'happy' : 'content', importance: 0.12 + wk.q * 0.05 });
+      // a portrait, a song or a poem for someone is a gift: it brings the two closer
+      const sub = wk.with ? this.doc.chars[wk.with] : undefined;
+      if (wk.with && sub) {
+        let gk = 0;
+        grow({ ...this.social(undefined, now), rand: () => hash01(hashStr(`${id}|gift-work|${now}|${gk++}`)) }, id, wk.with, 'share');
+        const what = wk.kind === 'paint' ? '畫了我' : wk.kind === 'song' ? '為我寫了一首歌' : '為我寫了一首詩';
+        addMoodlet(sub, { id: 'muse', text: `${name}${what}`, emo: 'happy', v: 0.12 + wk.q * 0.03, hours: 24 }, now);
+        remember(sub, { t: now, kind: 'muse', text: `${name}${what}〈${wk.title}〉`, with: [id], emo: 'happy', importance: 0.35 + wk.q * 0.05 });
+      }
+      this.onCreate?.(wk);
+      return { text: workLine(wk, name, first), icon: wk.kind === 'paint' ? '🎨' : wk.kind === 'song' ? '🎼' : '📝', star: wk.q >= 5 || first };
     }
     const fishing = def.id === 'bc_fish';
     const bias = fishing ? 1 + lv(c, 'fish') * 0.08 + (has(this.doc, 'rod') ? 0.6 : 0) : 1;

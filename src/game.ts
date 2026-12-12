@@ -28,7 +28,10 @@ import { Theater } from './theater';
 import { newLifeDoc } from './sim/life';
 import { native, parseEvents, summarize } from './bridge/native';
 import { bakeAtlas, type PetAtlas } from './bridge/atlas';
-import { buy as shopBuy, buyDeco, sell as shopSell, transact, nameOf, iconOf, type TxResult } from './econ/econ';
+import { buy as shopBuy, buyDeco, sell as shopSell, sellWork, transact, nameOf, iconOf, type TxResult } from './econ/econ';
+import { adoptArt, artId, showOverlay, syncArt } from './world/workart';
+import { lend, onShow, tune, worksOf, type Work } from './sim/works';
+import { LETTER_ZH, mailOf, queueThanks, reply as replyLetter, unread, type Letter } from './sim/mail';
 import { clear as clearSlot, decoOf, DECO_BY, decoSpot, freeSlot, place as placeIn, SLOT_ZH, type SlotId } from './world/decor';
 import { board, claim as claimQuest } from './econ/quests';
 import { giftable, giftEffect, taste, TASTE_ICON, WISH_REWARD, type Taste } from './econ/gifts';
@@ -109,6 +112,8 @@ export class Game {
   flash = signal(0);
   /** finished, unclaimed quests (nav badge) */
   questReady = signal(0);
+  /** V4: letters not yet opened */
+  mailUnread = signal(0);
   /** Android shell state (desktop pets); `available` is false in a browser. */
   nativeState = signal({ available: native.available, overlay: false, running: false });
 
@@ -142,7 +147,10 @@ export class Game {
     const budget = budgetFor(doc.settings);
     const t0 = performance.now();
     await openRasterCache();
+    // the household's own paintings must be known before the room is first drawn
+    if (doc.life) syncArt(doc.life, (id) => this.whoName(id), (id) => this.lookOf(id));
     await this.stage.init(worldHost, budget, doc.home, doc.life?.deco?.set ?? null);
+    this.stage.showSvg = () => showOverlay(this.doc.life ? onShow(this.doc.life) : [], (id) => this.lookOf(id));
     const t1 = performance.now();
     this.stage.setReducedMotion(this.reducedMotion());
     for (const rec of doc.characters) if (rec.onIsland) await this.spawn(rec);
@@ -170,6 +178,20 @@ export class Game {
     this.stage.paintFurn(doc.life);
     this.sim.onWork = (id, job, day, at) => this.payWage(id, job, day, at);
     this.sim.onGoal = (id, goal, day, at) => this.goalReward(id, goal, day, at);
+    this.sim.onMail = (ls) => {
+      this.mailUnread.value = unread(this.sim.doc);
+      if (this.phase.value === 'play' && !document.hidden) { this.say(`📮 ${ls.length > 1 ? `${ls.length} 封新信` : `${ls[0].fromName}寄來的${LETTER_ZH[ls[0].kind]}`}`, 'gift'); sound.play('chime', { gain: 0.6 }); }
+      this.save();
+    };
+    this.mailUnread.value = unread(doc.life);
+    this.sim.onCreate = (w) => {
+      // a fresh song plays softly when its maker is on screen
+      if (w.kind !== 'song' || this.phase.value !== 'play' || document.hidden) return;
+      const a = this.actor(w.by);
+      if (!a || a.place !== this.stage.viewPlace) return;
+      const t = tune(w);
+      sound.melody(t.notes, t.root, t.bpm, { gain: 0.6 });
+    };
     this.sim.onScene = (kind, a, b) => { if (this.phase.value === 'play' && !document.hidden) this.theater.request(kind, a, b); };
     this.stage.onTick = (dt) => {
       this.sim.frame(dt);
@@ -575,6 +597,97 @@ export class Game {
     this.save();
   }
 
+  // ---------------------------------------------------------- creations (V4)
+
+  whoName(id: string) { return this.doc.characters.find((c) => c.id === id)?.name ?? '?'; }
+  lookOf(id: string) { const r = this.doc.characters.find((c) => c.id === id); return r ? { body: r.look.body, accent: r.look.accent } : undefined; }
+  works(): Work[] { return worksOf(this.sim.doc).list; }
+
+  /** Hang a painting: it becomes the household's wall decoration and goes into a free wall spot when there is one. */
+  hangWork(id: string) {
+    const w = this.works().find((x) => x.id === id);
+    if (!w || w.kind !== 'paint') return false;
+    adoptArt(this.sim.doc, w, (x) => this.whoName(x), (x) => this.lookOf(x));
+    const slot = freeSlot(this.sim.doc, artId(w));
+    if (slot && this.placeDeco(slot, artId(w), true)) this.say(`把〈${w.title}〉掛上牆了（${SLOT_ZH(slot)}）`);
+    else { this.say(`〈${w.title}〉收進家具了，牆上滿了，打開「佈置」換上它吧`); this.lifeVer.value++; this.save(); }
+    sound.play('pop');
+    return true;
+  }
+
+  favWork(id: string) {
+    const w = this.works().find((x) => x.id === id);
+    if (!w) return;
+    w.fav = !w.fav || undefined;
+    this.lifeVer.value++;
+    this.save();
+  }
+
+  sellWork(id: string) {
+    const w = this.works().find((x) => x.id === id);
+    return this.settle(sellWork(this.doc, id, this.day(), this.clock.now()), w ? `賣掉了〈${w.title}〉` : undefined, 'coin');
+  }
+
+  /** Lend a work to the library's wall, or bring it home. */
+  lendWork(id: string, on: boolean) {
+    const w = this.works().find((x) => x.id === id);
+    const r = lend(this.sim.doc, id, on, this.day(), this.clock.now());
+    if (!r.ok) { this.say(r.msg, 'warn'); sound.play('warn'); return false; }
+    sound.play('pop');
+    if (w) this.say(on ? `〈${w.title}〉送到圖書館的作品牆了，大家去鎮上時會看到` : `把〈${w.title}〉從圖書館帶回家了`);
+    this.lifeVer.value++;
+    this.refreshQuests();
+    this.save();
+    void this.stage.refreshShow();
+    return true;
+  }
+
+  /** Play a song on the music box. Returns its length in seconds. */
+  playWork(id: string) {
+    const w = this.works().find((x) => x.id === id);
+    if (!w || w.kind !== 'song') return 0;
+    sound.unlock();
+    const t = tune(w);
+    return sound.melody(t.notes, t.root, t.bpm);
+  }
+
+  // ---------------------------------------------------------- mailbox (V4)
+
+  letters(): Letter[] { return mailOf(this.sim.doc).box; }
+
+  readLetter(id: string) {
+    const l = this.letters().find((x) => x.id === id);
+    if (!l || l.read) return;
+    l.read = true;
+    this.mailUnread.value = unread(this.sim.doc);
+    this.lifeVer.value++;
+    this.save();
+  }
+
+  /** Take what came with a letter (once: the receipt is the letter). */
+  claimLetter(id: string) {
+    const l = this.letters().find((x) => x.id === id);
+    if (!l?.gift || l.claimed) return false;
+    const g = l.gift;
+    const what = [g.coins ? `${g.coins} 金幣` : '', ...Object.entries(g.items ?? {}).map(([k, n]) => `${nameOf(k)}×${n}`)].filter(Boolean).join('、');
+    return this.settle(transact(this.doc, `mail:${l.id}:${l.t}`, `${l.fromName}的信`, { coins: g.coins ?? 0, items: g.items, by: l.from || 'mail', also: () => { l.claimed = true; } }, this.clock.now(), this.day()), `收下了${what}`, 'claim');
+  }
+
+  /** Answer a character's letter with one of its replies. */
+  answerLetter(id: string, choice: number) {
+    const l = this.letters().find((x) => x.id === id);
+    const you = (this.doc.characters.find((c) => c.id === l?.from)?.persona.extra as { callMe?: string } | undefined)?.callMe || '你';
+    if (!replyLetter(this.sim.doc, id, choice, this.clock.now(), you)) return false;
+    const a = l?.from ? this.actor(l.from) : undefined;
+    if (a && a.body !== 'sleep') { a.emote('💌'); a.command({ k: 'hop' }); }
+    this.say(`回信寄出去了，${l?.fromName ?? ''}一定會很開心`, 'gift');
+    sound.play('love', { gain: 0.7 });
+    this.mailUnread.value = unread(this.sim.doc);
+    this.lifeVer.value++;
+    this.save();
+    return true;
+  }
+
   // ---------------------------------------------------------- economy (P9)
 
   /** One-line feedback; refusals always say why. */
@@ -683,6 +796,7 @@ export class Game {
       c.needs.fun = Math.min(1, c.needs.fun + fx.fun);
       if (hunger) c.needs.hunger = Math.min(1, c.needs.hunger + hunger * 0.6);
       track(this.sim.doc, day, 'gift');
+      queueThanks(this.sim.doc, id, item, t, now);
       if (t === 2) { track(this.sim.doc, day, 'gift:love'); remember(c, { t: now, kind: 'gift', text: `收到超喜歡的${nm}`, with: [], emo: 'happy', importance: 0.5 }); }
       this.sim.journal({ t: now, who: [id], text: `你送了${nm}${iconOf(item)}給${name}——${GIFT_JOURNAL[t + 2]}`, star: t === 2 });
     } }, now, day);

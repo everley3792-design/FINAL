@@ -136,6 +136,7 @@ function satisfy(s: SaveDoc, q: QuestDef, day: number) {
     for (const def of [...DECO].sort((a, b) => rank(b) - rank(a))) { const slot = slotsOf(def.kind).find((k) => !d.set[k]); if (slot) { d.own.push(def.id); d.set[slot] = def.id; } }
     return;
   }
+  if (m === '$gallery') { const d = decoOf(l); d.own.push('art:w1', 'art:w2'); d.set.w0 = 'art:w1'; d.set.w1 = 'art:w2'; return; }
   throw new Error('unknown metric ' + m);
 }
 
@@ -261,7 +262,7 @@ describe('quests: one claim path, every quest, no double payout (B3)', () => {
   });
 
   it('quest goals are all things the game actually counts', () => {
-    const counted = new Set(['find', 'find:fish', 'cook', 'social', 'visit', 'buy', 'sell', 'gift', 'gift:love', 'photo', 'work', 'craft', 'harvest', 'wish', 'ws_sold', 'night', 'quest', 'earn', 'spend']);
+    const counted = new Set(['find', 'find:fish', 'cook', 'social', 'visit', 'buy', 'sell', 'gift', 'gift:love', 'photo', 'work', 'craft', 'harvest', 'wish', 'ws_sold', 'night', 'quest', 'earn', 'spend', 'make', 'make:song', 'make:poem', 'masterpiece', 'show']);
     for (const q of [...DAILY, ...WEEKLY, ...FEST_QUESTS, ...ACHIEVEMENTS]) {
       const m = q.metric;
       const ok = m.startsWith('$') || counted.has(m) || /^(act|tag|visit):[a-z_]+$/.test(m);
